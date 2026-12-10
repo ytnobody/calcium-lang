@@ -320,6 +320,8 @@ Run Options:
   --import-map=<file>      Load import mappings from TOML file
   --lock=<file>            Load lock file for dependency verification
   --cached-only            Only use cached modules, no network access
+  --deny=<names>           Comma-separated primitives (e.g. proc_start,env_list)
+                           to exclude from network-fetched modules
 
 Optimization Levels:
   -O0    No optimization
@@ -345,6 +347,7 @@ type runArgs struct {
 	lockFile         string
 	cachedOnly       bool
 	allowSecretWrite []string
+	deny             []string
 }
 
 // parseRunArgs parses all run command arguments
@@ -373,6 +376,15 @@ func parseRunArgs(args []string) runArgs {
 			i++
 			if args[i] != "" {
 				result.allowSecretWrite = append(result.allowSecretWrite, args[i])
+			}
+		case strings.HasPrefix(arg, "--deny="):
+			if value := strings.TrimPrefix(arg, "--deny="); value != "" {
+				result.deny = append(result.deny, strings.Split(value, ",")...)
+			}
+		case arg == "--deny" && i+1 < len(args):
+			i++
+			if args[i] != "" {
+				result.deny = append(result.deny, strings.Split(args[i], ",")...)
 			}
 		case strings.HasPrefix(arg, "--import-map="):
 			result.importMap = strings.TrimPrefix(arg, "--import-map=")
@@ -410,6 +422,7 @@ func runFileWithOptions(opts runArgs) {
 		runOpts := vm.DefaultRunOptions()
 		runOpts.CachedOnly = opts.cachedOnly
 		runOpts.SecretWriteAllowed = opts.allowSecretWrite
+		runOpts.DeniedPrimitives = opts.deny
 
 		if opts.importMap != "" {
 			runOpts.ImportMap, err = vm.LoadImportMap(opts.importMap)

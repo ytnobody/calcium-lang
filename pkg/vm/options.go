@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -25,6 +26,28 @@ type RunOptions struct {
 	// SecretWriteAllowed lists canonical module IDs that may write Secrets to
 	// effects. Empty means deny all modules.
 	SecretWriteAllowed []string
+
+	// DeniedPrimitives lists primitive names (without the "__" prefix, e.g.
+	// "proc_start", "env_list") that must not be registered for modules
+	// fetched over the network (see LoadRemoteModule / LoadGitHubURLModule).
+	// It has no effect on the entry program's own primitive registration,
+	// which is always trusted.
+	DeniedPrimitives []string
+}
+
+// isPrimitiveDenied reports whether a primitive (full name, e.g. "__env_list")
+// is excluded by DeniedPrimitives.
+func (opts *RunOptions) isPrimitiveDenied(name string) bool {
+	if opts == nil {
+		return false
+	}
+	trimmed := strings.TrimPrefix(name, "__")
+	for _, denied := range opts.DeniedPrimitives {
+		if trimmed == denied {
+			return true
+		}
+	}
+	return false
 }
 
 // ImportMapFile represents the structure of calcium.imports.toml

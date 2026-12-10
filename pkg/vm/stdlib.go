@@ -386,10 +386,11 @@ func (vm *VM) LoadRemoteModule(author, name string) (*value.Module, error) {
 		if vm.runOptions != nil && vm.runOptions.CachedOnly {
 			return nil, fmt.Errorf("module not in cache (--cached-only mode): %s/%s", author, name)
 		}
-		content = fetchFromGitHubDirect(author, name)
-		if content == nil {
-			return nil, fmt.Errorf("remote module not found: %s/%s", author, name)
+		fetched, err := fetchRemoteModule(author, name)
+		if err != nil {
+			return nil, err
 		}
+		content = fetched
 		// Save to global cache
 		globalDir := getModuleCachePath(author, name)
 		saveToCacheDir(globalDir, "mod.ca", content) //nolint:errcheck // TODO: Handle error properly
@@ -445,13 +446,20 @@ func (vm *VM) LoadGitHubURLModule(url string) (*value.Module, error) {
 		if vm.runOptions != nil && vm.runOptions.CachedOnly {
 			return nil, fmt.Errorf("module not in cache (--cached-only mode): %s", url)
 		}
-		// Try main branch first, then master
-		content = fetchRawGitHub(author, repo, "main", "mod.ca")
-		if content == nil {
-			content = fetchRawGitHub(author, repo, "master", "mod.ca")
-		}
-		if content == nil {
-			return nil, fmt.Errorf("GitHub module not found: %s", url)
+		if commit, ok := lockedCommit(author, repo); ok {
+			content = fetchRawGitHub(author, repo, commit, "mod.ca")
+			if content == nil {
+				return nil, fmt.Errorf("module %s is pinned to commit %s in calcium.lock, but that commit could not be fetched; refusing to fall back to the mutable main/master branch", url, commit)
+			}
+		} else {
+			// Try main branch first, then master
+			content = fetchRawGitHub(author, repo, "main", "mod.ca")
+			if content == nil {
+				content = fetchRawGitHub(author, repo, "master", "mod.ca")
+			}
+			if content == nil {
+				return nil, fmt.Errorf("GitHub module not found: %s", url)
+			}
 		}
 		// Save to cache
 		saveToCacheDir(cacheDir, "mod.ca", content) //nolint:errcheck // TODO: Handle error properly

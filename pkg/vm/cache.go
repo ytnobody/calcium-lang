@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/ytnobody/calcium-lang/pkg/bone"
 )
 
 // getCacheDir returns the path to the module cache directory
@@ -109,6 +111,67 @@ func fetchFromGitHubDirect(author, name string) []byte {
 func fetchRawGitHub(author, repo, branch, file string) []byte {
 	url := "https://raw.githubusercontent.com/" + author + "/" + repo + "/" + branch + "/" + file
 	return httpGet(url)
+}
+
+// lockedCommit looks up calcium.lock (relative to the current working
+// directory, same as the rest of the bone tooling) for a pinned commit for
+// author/name. It returns ok=false if there is no project, no lock file, or
+// no matching entry.
+func lockedCommit(author, name string) (commit string, ok bool) {
+	projectRoot, err := bone.FindProjectRoot()
+	if err != nil || projectRoot == "" {
+		return "", false
+	}
+	lock, err := bone.LoadLockFile(projectRoot)
+	if err != nil {
+		return "", false
+	}
+	for _, m := range lock.Modules {
+		if m.Author == author && m.Name == name && m.Commit != "" {
+			return m.Commit, true
+		}
+	}
+	return "", false
+}
+
+// fetchFromGitHubAtCommit fetches a module pinned to an exact commit SHA,
+// trying the same repo-name conventions as fetchFromGitHubDirect. Unlike
+// fetching "main"/"master", a commit SHA is immutable, so this cannot be
+// silently swapped out from under a previously-resolved module.
+func fetchFromGitHubAtCommit(author, name, commit string) []byte {
+	url := "https://raw.githubusercontent.com/" + author + "/" + name + "-calcium/" + commit + "/mod.ca"
+	if content := httpGet(url); content != nil {
+		return content
+	}
+	url = "https://raw.githubusercontent.com/" + author + "/" + name + "/" + commit + "/mod.ca"
+	return httpGet(url)
+}
+
+// Overridable seams for tests, so the pin-vs-fallback decision in
+// fetchRemoteModule can be verified without hitting the real network.
+var (
+	fetchFromGitHubAtCommitFn = fetchFromGitHubAtCommit
+	fetchFromGitHubDirectFn   = fetchFromGitHubDirect
+)
+
+// fetchRemoteModule resolves the content for a remote "author/name" module.
+// If calcium.lock pins a commit for this module (written by `bone add`), the
+// fetch is pinned to that exact commit and fails closed rather than silently
+// falling back to the mutable main/master branch. Only when there is no lock
+// entry at all does it fetch the mutable branch HEAD (first-use trust).
+func fetchRemoteModule(author, name string) ([]byte, error) {
+	if commit, ok := lockedCommit(author, name); ok {
+		content := fetchFromGitHubAtCommitFn(author, name, commit)
+		if content == nil {
+			return nil, fmt.Errorf("module %s/%s is pinned to commit %s in calcium.lock, but that commit could not be fetched; refusing to fall back to the mutable main/master branch", author, name, commit)
+		}
+		return content, nil
+	}
+	content := fetchFromGitHubDirectFn(author, name)
+	if content == nil {
+		return nil, fmt.Errorf("remote module not found: %s/%s", author, name)
+	}
+	return content, nil
 }
 
 // parseGitHubURL parses a GitHub URL and returns author and repo

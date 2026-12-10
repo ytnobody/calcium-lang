@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,6 +32,35 @@ func secureGet(rawURL string) (*http.Response, error) {
 	return httpClient.Get(rawURL)
 }
 
+// moduleComponentRe restricts author/name segments to characters that are
+// safe to embed in filesystem paths and registry URLs. In particular it
+// rejects "..", "/", and leading "." (hidden/relative segments), which
+// closes the path-traversal hole described in issue #188.
+var moduleComponentRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+// validateModuleComponent ensures an author or module name segment cannot be
+// used for path traversal (e.g. "..", "/", absolute paths).
+func validateModuleComponent(kind, s string) error {
+	if !moduleComponentRe.MatchString(s) {
+		return fmt.Errorf("invalid module %s %q: must match %s", kind, s, moduleComponentRe.String())
+	}
+	return nil
+}
+
+// safeJoin joins elem onto base and guarantees the resulting path cannot
+// escape base (e.g. via a module name/author containing "..").
+func safeJoin(base string, elem ...string) (string, error) {
+	target := filepath.Join(base, filepath.Join(elem...))
+	rel, err := filepath.Rel(base, target)
+	if err != nil {
+		return "", fmt.Errorf("invalid path %q: %w", target, err)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes base directory %q", target, base)
+	}
+	return target, nil
+}
+
 // ParseModuleSpec parses a module specification like "AUTHOR/name@version"
 func ParseModuleSpec(spec string) (author, name, version string, err error) {
 	// Split by @
@@ -48,6 +79,13 @@ func ParseModuleSpec(spec string) (author, name, version string, err error) {
 	author = strings.ToLower(slashParts[0])
 	name = strings.ToLower(slashParts[1])
 
+	if err := validateModuleComponent("author", author); err != nil {
+		return "", "", "", err
+	}
+	if err := validateModuleComponent("name", name); err != nil {
+		return "", "", "", err
+	}
+
 	return author, name, version, nil
 }
 
@@ -61,6 +99,12 @@ func GetIndexPath(author, name string) string {
 
 // FetchMeta fetches meta.toml from the registry
 func FetchMeta(author, name string) (*Meta, error) {
+	if err := validateModuleComponent("author", author); err != nil {
+		return nil, err
+	}
+	if err := validateModuleComponent("name", name); err != nil {
+		return nil, err
+	}
 	indexPath := GetIndexPath(author, name)
 	registryURL := GetRegistryURL()
 	url := fmt.Sprintf("%s/%s/meta.toml", registryURL, indexPath)
@@ -88,6 +132,12 @@ func FetchMeta(author, name string) (*Meta, error) {
 
 // FetchVersion fetches version info from the registry
 func FetchVersion(author, name, version string) (*VersionInfo, error) {
+	if err := validateModuleComponent("author", author); err != nil {
+		return nil, err
+	}
+	if err := validateModuleComponent("name", name); err != nil {
+		return nil, err
+	}
 	indexPath := GetIndexPath(author, name)
 
 	var filename string

@@ -73,7 +73,7 @@ func Update(moduleSpec string) error {
 		// Update needed
 		newVersion := versionInfo.Version
 		if newVersion == "" || newVersion == "null" {
-			newVersion = versionInfo.Commit[:8]
+			newVersion = versionInfo.Commit[:min(8, len(versionInfo.Commit))]
 		}
 
 		fmt.Printf("  %s/%s: %s -> %s\n", m.Author, m.Name, m.Version, newVersion)

@@ -233,6 +233,18 @@ func LoadLockFile(dir string) (*LockFile, error) {
 	if _, err := toml.DecodeFile(path, &lock); err != nil {
 		return nil, err
 	}
+
+	// Validate author/name of every locked entry so a hand-edited or
+	// malicious calcium.lock cannot be used for path traversal (issue #188).
+	for i, m := range lock.Modules {
+		if err := validateModuleComponent("author", m.Author); err != nil {
+			return nil, fmt.Errorf("%s entry %d: %w", LockFileName, i, err)
+		}
+		if err := validateModuleComponent("name", m.Name); err != nil {
+			return nil, fmt.Errorf("%s entry %d: %w", LockFileName, i, err)
+		}
+	}
+
 	return &lock, nil
 }
 

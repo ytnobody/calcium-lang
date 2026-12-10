@@ -350,6 +350,15 @@ func (vm *VM) LoadExternalModule(moduleName string) (*value.Module, error) {
 // 3. Global cache directory (~/.calcium/cache/author/module)
 // 4. Direct GitHub fetch (saves to global cache) - skipped if --cached-only
 func (vm *VM) LoadRemoteModule(author, name string) (*value.Module, error) {
+	// Validate before building any path: an author/name containing ".."
+	// must never reach filepath.Join (issue #188).
+	if err := validateModuleComponent(author); err != nil {
+		return nil, fmt.Errorf("invalid module author %q: %w", author, err)
+	}
+	if err := validateModuleComponent(name); err != nil {
+		return nil, fmt.Errorf("invalid module name %q: %w", name, err)
+	}
+
 	cacheKey := author + "/" + name
 
 	// 1. Check in-memory cache
@@ -373,7 +382,10 @@ func (vm *VM) LoadRemoteModule(author, name string) (*value.Module, error) {
 
 	// 3. Check global cache directory
 	if content == nil {
-		globalDir := getModuleCachePath(author, name)
+		globalDir, err := getModuleCachePath(author, name)
+		if err != nil {
+			return nil, err
+		}
 		if c := readCachedModule(globalDir); c != nil {
 			content = c
 			moduleDir = globalDir
@@ -392,7 +404,10 @@ func (vm *VM) LoadRemoteModule(author, name string) (*value.Module, error) {
 		}
 		content = fetched
 		// Save to global cache
-		globalDir := getModuleCachePath(author, name)
+		globalDir, err := getModuleCachePath(author, name)
+		if err != nil {
+			return nil, err
+		}
 		saveToCacheDir(globalDir, "mod.ca", content) //nolint:errcheck // TODO: Handle error properly
 		moduleDir = globalDir
 	}
@@ -437,7 +452,10 @@ func (vm *VM) LoadGitHubURLModule(url string) (*value.Module, error) {
 	}
 
 	// 2. Check local cache directory
-	cacheDir := getModuleCachePath(author, repo)
+	cacheDir, err := getModuleCachePath(author, repo)
+	if err != nil {
+		return nil, err
+	}
 	content := readCachedModule(cacheDir)
 
 	// 3. If not in cache, fetch from GitHub

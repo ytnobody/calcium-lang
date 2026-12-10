@@ -597,6 +597,12 @@ func executeBytecode(data []byte) error {
 		return fmt.Errorf("failed to load bytecode: %w", err)
 	}
 
+	// A .bone file's embedded ModuleID is attacker-controlled and must never be
+	// trusted for Secret.capability's "entry module only" check or the module
+	// allowlist (issue #212): overwrite it with a sentinel the VM never treats
+	// as "entry" or as an allow-listed module.
+	bytecode.SanitizeModuleIDs(cb, "<unknown>")
+
 	// Run
 	machine := vm.New(cb.Constants)
 	err = machine.Run(cb.Instructions)

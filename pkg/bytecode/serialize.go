@@ -22,6 +22,10 @@ const (
 const (
 	maxBytecodeStringLen = 64 << 20 // 64 MiB
 	maxBytecodeElements  = 1 << 20  // 1,048,576 constants/parameters/values
+	// maxBytecodeLocals must match pkg/vm.StackSize: a function's NumLocals is
+	// added to the VM's stack pointer on every call, so an unvalidated value
+	// larger than the stack lets a crafted .bone panic the call path (issue #212).
+	maxBytecodeLocals = 65536
 )
 
 // Constant type tags for serialization
@@ -153,6 +157,28 @@ func Deserialize(data []byte) (*CompiledBytecode, error) {
 		Instructions: instructions,
 		Constants:    constants,
 	}, nil
+}
+
+// SanitizeModuleIDs overwrites the ModuleID of every function constant (including
+// those nested inside ADT values) with moduleID. A .bone file's ModuleID is
+// attacker-controlled, so a loader must call this after Deserialize and before
+// running the bytecode, to stop a crafted file from claiming "entry" or an
+// allow-listed module identity to bypass Secret capability checks (issue #212).
+func SanitizeModuleIDs(cb *CompiledBytecode, moduleID string) {
+	for _, c := range cb.Constants {
+		sanitizeModuleIDsInValue(c, moduleID)
+	}
+}
+
+func sanitizeModuleIDsInValue(v value.Value, moduleID string) {
+	switch v.Type {
+	case value.TYPE_FUNCTION:
+		v.AsFunction().ModuleID = moduleID
+	case value.TYPE_ADT:
+		for _, inner := range v.AsADT().Values {
+			sanitizeModuleIDsInValue(inner, moduleID)
+		}
+	}
 }
 
 func serializeConstant(w *bytes.Buffer, v value.Value) error {
@@ -401,6 +427,9 @@ func deserializeFunction(r *bytes.Reader, versionMinor byte, numConstants int) (
 	numLocals, err := readUint32(r)
 	if err != nil {
 		return nil, err
+	}
+	if numLocals > maxBytecodeLocals {
+		return nil, fmt.Errorf("invalid local count: %d exceeds maximum of %d", numLocals, maxBytecodeLocals)
 	}
 	fn.NumLocals = int(numLocals)
 

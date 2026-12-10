@@ -2763,6 +2763,37 @@ func TestCallClosureSyncRestoresStackOnDepthLimit(t *testing.T) {
 	}
 }
 
+// A function whose NumLocals would push the stack pointer past StackSize must
+// be rejected with a clean error at call time (issue #212), not left to panic
+// (caught only by callClosureSync's recover()) when locals are later addressed
+// out of range. Deserialize already rejects an oversized NumLocals, but this is
+// the last line of defense for any value that reaches callClosure another way.
+func TestCallClosureRejectsNumLocalsExceedingStackSize(t *testing.T) {
+	fn := &value.Function{
+		Name:       "f",
+		Parameters: []string{"x"},
+		NumLocals:  StackSize + 1,
+		Body:       []byte{byte(bytecode.OpReturn)},
+	}
+	cl := &value.Closure{Fn: fn}
+
+	vm := New(nil)
+	if err := vm.push(value.Int(1)); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	spBefore, framesBefore := vm.sp, vm.framesIndex
+
+	if err := vm.callClosure(cl, 1); err == nil {
+		t.Fatal("expected a stack overflow error, got nil")
+	}
+	if vm.sp != spBefore {
+		t.Errorf("stack pointer not left unchanged: before=%d after=%d", spBefore, vm.sp)
+	}
+	if vm.framesIndex != framesBefore {
+		t.Errorf("frame index not left unchanged: before=%d after=%d", framesBefore, vm.framesIndex)
+	}
+}
+
 // isBitwiseOp relies on the bitwise opcodes forming one contiguous block, so an opcode
 // inserted in the middle would silently change the classification. This pins the block,
 // including the unary NOT that lives inside it.

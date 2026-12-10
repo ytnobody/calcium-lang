@@ -4,10 +4,31 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
+
+// httpClient is the shared HTTP client used by every registry/source fetch.
+// Tests may swap it out (e.g. for a TLS test server's client).
+var httpClient = &http.Client{Timeout: 30 * time.Second}
+
+// secureGet performs an HTTP GET, refusing any URL that isn't https://.
+// This is the single choke point all fetches in this package go through,
+// so no caller can accidentally (or be tricked into) fetching over plain
+// HTTP, where responses can be tampered with or intercepted in transit.
+func secureGet(rawURL string) (*http.Response, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid URL %q: %w", rawURL, err)
+	}
+	if u.Scheme != "https" {
+		return nil, fmt.Errorf("refusing to fetch non-https URL: %s", rawURL)
+	}
+	return httpClient.Get(rawURL)
+}
 
 // ParseModuleSpec parses a module specification like "AUTHOR/name@version"
 func ParseModuleSpec(spec string) (author, name, version string, err error) {
@@ -44,7 +65,7 @@ func FetchMeta(author, name string) (*Meta, error) {
 	registryURL := GetRegistryURL()
 	url := fmt.Sprintf("%s/%s/meta.toml", registryURL, indexPath)
 
-	resp, err := http.Get(url)
+	resp, err := secureGet(url)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch meta.toml: %w", err)
 	}
@@ -79,7 +100,7 @@ func FetchVersion(author, name, version string) (*VersionInfo, error) {
 	registryURL := GetRegistryURL()
 	url := fmt.Sprintf("%s/%s/%s", registryURL, indexPath, filename)
 
-	resp, err := http.Get(url)
+	resp, err := secureGet(url)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch version info: %w", err)
 	}
@@ -110,7 +131,7 @@ func FetchFile(sourceURL, commit, filePath string) ([]byte, error) {
 	rawURL := strings.Replace(sourceURL, "github.com", "raw.githubusercontent.com", 1)
 	url := fmt.Sprintf("%s/%s/%s", rawURL, commit, filePath)
 
-	resp, err := http.Get(url)
+	resp, err := secureGet(url)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch %s: %w", filePath, err)
 	}

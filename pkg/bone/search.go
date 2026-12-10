@@ -3,7 +3,6 @@ package bone
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 )
 
@@ -24,7 +23,7 @@ func Search(query string) ([]SearchResult, error) {
 	registryURL := GetRegistryURL()
 	url := registryURL + "/search.json"
 
-	resp, err := http.Get(url)
+	resp, err := secureGet(url)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch search index: %w", err)
 	}

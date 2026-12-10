@@ -708,7 +708,7 @@ func TestUpdate_InvalidSpec(t *testing.T) {
 func newMockServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		switch {
 		case strings.HasSuffix(path, "/meta.toml"):
@@ -737,7 +737,17 @@ namespace testmod;
 		}
 	}))
 	t.Cleanup(srv.Close)
+	useTLSClient(t, srv)
 	return srv
+}
+
+// useTLSClient points the package's shared HTTP client at srv (a TLS test
+// server using a self-signed cert) and restores it when the test ends.
+func useTLSClient(t *testing.T, srv *httptest.Server) {
+	t.Helper()
+	orig := httpClient
+	httpClient = srv.Client()
+	t.Cleanup(func() { httpClient = orig })
 }
 
 // setMockRegistry sets the registry URL in a temp HOME dir.
@@ -772,10 +782,11 @@ func TestFetchMeta_Success(t *testing.T) {
 }
 
 func TestFetchMeta_NotFound(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}))
 	defer srv.Close()
+	useTLSClient(t, srv)
 
 	cleanup := setMockRegistry(t, srv.URL)
 	defer cleanup()
@@ -787,10 +798,11 @@ func TestFetchMeta_NotFound(t *testing.T) {
 }
 
 func TestFetchMeta_ServerError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
+	useTLSClient(t, srv)
 
 	cleanup := setMockRegistry(t, srv.URL)
 	defer cleanup()
@@ -830,10 +842,11 @@ func TestFetchVersion_Specific(t *testing.T) {
 }
 
 func TestFetchVersion_NotFound(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}))
 	defer srv.Close()
+	useTLSClient(t, srv)
 
 	cleanup := setMockRegistry(t, srv.URL)
 	defer cleanup()
@@ -850,10 +863,11 @@ func TestFetchVersion_NotFound(t *testing.T) {
 }
 
 func TestFetchVersion_ServerError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
+	useTLSClient(t, srv)
 
 	cleanup := setMockRegistry(t, srv.URL)
 	defer cleanup()
@@ -877,14 +891,42 @@ func TestFetchFile_Success(t *testing.T) {
 }
 
 func TestFetchFile_NotFound(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}))
 	defer srv.Close()
+	useTLSClient(t, srv)
 
 	_, err := FetchFile(srv.URL, "abc", "mod.ca")
 	if err == nil {
 		t.Error("expected error for 404 response")
+	}
+}
+
+// TestFetchFile_RejectsHTTP is the regression test for issue #191: fetching
+// over plain http:// must fail before any network request is attempted.
+// Pointing at a port nothing listens on proves no connection was made —
+// a real dial would return a connection-refused error, not ours.
+func TestFetchFile_RejectsHTTP(t *testing.T) {
+	_, err := FetchFile("http://127.0.0.1:1", "abc1234", "mod.ca")
+	if err == nil {
+		t.Fatal("expected error for http:// URL, got nil")
+	}
+	if !strings.Contains(err.Error(), "non-https") {
+		t.Errorf("error = %q, want it to mention the https requirement", err.Error())
+	}
+}
+
+func TestFetchMeta_RejectsHTTP(t *testing.T) {
+	cleanup := setMockRegistry(t, "http://127.0.0.1:1")
+	defer cleanup()
+
+	_, err := FetchMeta("author", "module")
+	if err == nil {
+		t.Fatal("expected error for http:// registry URL, got nil")
+	}
+	if !strings.Contains(err.Error(), "non-https") {
+		t.Errorf("error = %q, want it to mention the https requirement", err.Error())
 	}
 }
 

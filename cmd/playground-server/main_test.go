@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestDefaultAddrIsLocalhostOnly(t *testing.T) {
@@ -86,6 +87,31 @@ func TestAddHeadersSetsHSTSOverTLS(t *testing.T) {
 
 	if got := rec.Header().Get("Strict-Transport-Security"); got != "max-age=31536000" {
 		t.Errorf("Strict-Transport-Security = %q, want %q", got, "max-age=31536000")
+	}
+}
+
+func TestNewServerTimeouts(t *testing.T) {
+	srv := newServer("127.0.0.1:0", http.NewServeMux())
+
+	cases := map[string]time.Duration{
+		"ReadHeaderTimeout": srv.ReadHeaderTimeout,
+		"ReadTimeout":       srv.ReadTimeout,
+		"WriteTimeout":      srv.WriteTimeout,
+		"IdleTimeout":       srv.IdleTimeout,
+	}
+	want := map[string]time.Duration{
+		"ReadHeaderTimeout": 5 * time.Second,
+		"ReadTimeout":       15 * time.Second,
+		"WriteTimeout":      30 * time.Second,
+		"IdleTimeout":       60 * time.Second,
+	}
+	for name, got := range cases {
+		if got == 0 {
+			t.Errorf("%s = 0, want non-zero (Slowloris protection must be set)", name)
+		}
+		if got != want[name] {
+			t.Errorf("%s = %v, want %v", name, got, want[name])
+		}
 	}
 }
 

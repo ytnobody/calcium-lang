@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // defaultAddr is localhost-only: bind wider explicitly via -addr, e.g. "-addr :8080"
@@ -82,8 +83,23 @@ func main() {
 	fmt.Println("  cp $(go env GOROOT)/misc/wasm/wasm_exec.js playground/")
 	fmt.Println()
 
-	if err := http.ListenAndServe(*addr, mux); err != nil {
+	srv := newServer(*addr, mux)
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatalf("server error: %v", err)
+	}
+}
+
+// newServer builds the HTTP server with timeouts set to guard against
+// Slowloris-style resource exhaustion (clients holding connections open
+// without ever finishing a request).
+func newServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 }
 

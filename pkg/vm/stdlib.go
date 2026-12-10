@@ -502,8 +502,15 @@ func (vm *VM) compileAndCacheRemoteModule(cacheKey string, content []byte, cache
 	comp := compiler.New()
 	comp.SetModuleID(cacheKey)
 
-	// Register primitives as builtins in the compiler's symbol table
+	// Register primitives as builtins in the compiler's symbol table.
+	// Remote modules are untrusted: exclude any primitive named in
+	// RunOptions.DeniedPrimitives (see issue #209) before registering.
 	primitives := GetPrimitives()
+	for name := range primitives {
+		if vm.runOptions.isPrimitiveDenied(name) {
+			delete(primitives, name)
+		}
+	}
 	primitiveNames := make([]string, 0, len(primitives))
 	for name := range primitives {
 		primitiveNames = append(primitiveNames, name)

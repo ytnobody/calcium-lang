@@ -13,11 +13,17 @@ import (
 
 // TestMainRecoversPanicWithoutLeakingPaths reproduces issue #192: a crafted
 // .bone file whose OpConstant index is out of range for the constant pool
-// makes the VM panic with a Go runtime error. Before the recover() in main(),
-// this printed a full stack trace (with build-machine absolute paths) to
-// stderr. Re-exec ourselves as the real binary (the Go self-exec test
-// pattern) since the panic path calls os.Exit, which would kill the test
-// process if called in-process.
+// used to make the VM panic with a Go runtime error, printing a full stack
+// trace (with build-machine absolute paths) to stderr before main()'s
+// recover() was added. Issue #190's bytecode validation (pkg/bytecode's
+// Deserialize) now rejects this exact crafted input with a clean error
+// before the VM ever runs it, so this case no longer exercises recover() at
+// all - that's a strictly better outcome, not a regression, so the
+// assertion only requires no path/stack-trace leak and a clean non-zero
+// exit, not that the message specifically came from recover(). Re-exec
+// ourselves as the real binary (the Go self-exec test pattern) since both
+// the panic path and the validation-error path call os.Exit, which would
+// kill the test process if called in-process.
 func TestMainRecoversPanicWithoutLeakingPaths(t *testing.T) {
 	if os.Getenv("CALCIUM_TEST_SUBPROCESS") == "1" {
 		os.Args = []string{"calcium", "run", os.Getenv("CALCIUM_TEST_BONE_FILE")}
@@ -50,8 +56,8 @@ func TestMainRecoversPanicWithoutLeakingPaths(t *testing.T) {
 	}
 
 	output := string(out)
-	if !strings.Contains(output, "internal error:") {
-		t.Errorf("expected an \"internal error:\" message, got:\n%s", output)
+	if !strings.Contains(output, "internal error:") && !strings.Contains(output, "invalid bytecode") {
+		t.Errorf("expected either a recovered-panic \"internal error:\" message or a clean bytecode validation error, got:\n%s", output)
 	}
 	if strings.Contains(output, "goroutine ") {
 		t.Errorf("stderr leaked a goroutine stack trace:\n%s", output)

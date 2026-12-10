@@ -321,3 +321,61 @@ func TestDeserializeVersion10DefaultsModuleIDToEntry(t *testing.T) {
 		t.Errorf("1.0 module identity = %q, want %q", fn.ModuleID, "entry")
 	}
 }
+
+// Regression tests for issue #190: a crafted .bone with a truncated
+// instruction stream or an out-of-range constant index must fail
+// Deserialize cleanly, not panic.
+
+func TestDeserializeRejectsTruncatedInstruction(t *testing.T) {
+	cb := &CompiledBytecode{
+		// OpConstant needs a 2-byte operand; give it none.
+		Instructions: []byte{byte(OpConstant)},
+		Constants:    []value.Value{value.Int(1)},
+	}
+	data, err := cb.Serialize()
+	if err != nil {
+		t.Fatalf("Serialize failed: %v", err)
+	}
+
+	if _, err := Deserialize(data); err == nil {
+		t.Fatal("expected Deserialize to reject a truncated instruction, got nil error")
+	}
+}
+
+func TestDeserializeRejectsOutOfRangeConstantIndex(t *testing.T) {
+	cb := &CompiledBytecode{
+		// Only one constant exists (index 0); reference index 5.
+		Instructions: Make(OpConstant, 5),
+		Constants:    []value.Value{value.Int(1)},
+	}
+	data, err := cb.Serialize()
+	if err != nil {
+		t.Fatalf("Serialize failed: %v", err)
+	}
+
+	if _, err := Deserialize(data); err == nil {
+		t.Fatal("expected Deserialize to reject an out-of-range constant index, got nil error")
+	}
+}
+
+func TestDeserializeRejectsOutOfRangeConstantIndexInFunctionBody(t *testing.T) {
+	var buf bytes.Buffer
+	buf.WriteString(MagicNumber)
+	buf.WriteByte(VersionMajor)
+	buf.WriteByte(VersionMinor)
+	writeUint32(&buf, 1) // 1 constant: a function
+	buf.WriteByte(TypeTagFunction)
+	writeString(&buf, "f")      // name
+	writeString(&buf, "entry")  // module id
+	writeUint32(&buf, 0)        // parameters
+	writeUint32(&buf, 0)        // locals
+	buf.WriteByte(0)            // is_effect
+	body := Make(OpConstant, 9) // only 1 constant exists, index 9 is out of range
+	writeUint32(&buf, uint32(len(body)))
+	buf.Write(body)
+	writeUint32(&buf, 0) // top-level instruction length
+
+	if _, err := Deserialize(buf.Bytes()); err == nil {
+		t.Fatal("expected Deserialize to reject an out-of-range constant index in a function body, got nil error")
+	}
+}

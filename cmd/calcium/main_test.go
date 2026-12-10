@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/peterh/liner"
 	"github.com/ytnobody/calcium-lang/pkg/bytecode"
 	"github.com/ytnobody/calcium-lang/pkg/value"
 )
@@ -81,5 +82,29 @@ func TestParseRunArgsAllowSecretWrite(t *testing.T) {
 	}
 	if opts.file != "main.ca" {
 		t.Errorf("expected file main.ca, got %q", opts.file)
+	}
+}
+
+// TestSaveHistoryFilePermissions reproduces issue #213: cmd/calcium's own
+// saveHistory (distinct from pkg/repl's, already fixed in #193) must create
+// the history file with 0600 permissions, not world/group readable, since
+// it may contain secrets typed during the REPL session.
+func TestSaveHistoryFilePermissions(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	line := liner.NewLiner()
+	defer line.Close()
+	line.AppendHistory("secret token")
+
+	saveHistory(line)
+
+	histFile := historyFilePath()
+	info, err := os.Stat(histFile)
+	if err != nil {
+		t.Fatalf("failed to stat history file: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0600 {
+		t.Errorf("expected history file mode 0600, got %o", mode)
 	}
 }

@@ -643,9 +643,12 @@ func saveHistory(line *liner.State) {
 	if histFile == "" {
 		return
 	}
-	if f, err := os.Create(histFile); err == nil {
+	// History may contain secrets typed during the session, so keep it
+	// readable only by the owner (not the 0644 os.Create would give it).
+	if f, err := os.OpenFile(histFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600); err == nil {
 		_, _ = line.WriteHistory(f)
 		f.Close()
+		_ = os.Chmod(histFile, 0600)
 	}
 }
 

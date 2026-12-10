@@ -55,6 +55,12 @@ If you add a function to the standard library (e.g. `core.string`):
    if an implemented function is undocumented.
 3. Add a test.
 
+## Threat model
+
+If your change adds a new primitive, a new module-loading format, or a new
+distribution path (e.g. a new way to fetch or resolve modules, a new network
+surface), update `specs/threat-model.md` to cover it.
+
 ## Releases
 
 Releases are tagged automatically on merge to `main` (patch bump via

@@ -1029,6 +1029,16 @@ parsed = result !? { success(v) => v  failure(e) => {} };
 io.println(parsed["hello"]);  // world
 ```
 
+### Security Note
+
+Importing an untrusted module (local, Boneyard-registry-resolved, or a
+direct GitHub URL) means running arbitrary code with your own OS privileges
+— there is no sandbox. Review a module's source before adding it as a
+dependency, and prefer `calcium run --cached-only` when running code whose
+dependencies you have not reviewed, so no new, unreviewed code is fetched
+over the network for that run. See `specs/threat-model.md` for the full
+threat model.
+
 ## Examples
 
 See the `examples/` directory:

@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -71,6 +72,22 @@ func TestAddHeaders(t *testing.T) {
 	// HSTS must only be sent over TLS; a plain HTTP request must not get it.
 	if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
 		t.Errorf("Strict-Transport-Security = %q, want empty on non-TLS request", got)
+	}
+}
+
+// TestCSPHasNoUnsafeInlineOrCDN guards against regressing the CSP tightening
+// done to vendor CodeMirror and externalize the playground's inline
+// <script>/<style> blocks (see playground/app.js, playground/app.css,
+// playground/vendor/codemirror/).
+func TestCSPHasNoUnsafeInlineOrCDN(t *testing.T) {
+	if strings.Contains(contentSecurityPolicy, "unsafe-inline") {
+		t.Errorf("contentSecurityPolicy must not contain 'unsafe-inline': %q", contentSecurityPolicy)
+	}
+	if strings.Contains(contentSecurityPolicy, "cdnjs.cloudflare.com") {
+		t.Errorf("contentSecurityPolicy must not allow cdnjs.cloudflare.com: %q", contentSecurityPolicy)
+	}
+	if !strings.Contains(contentSecurityPolicy, "wasm-unsafe-eval") {
+		t.Errorf("contentSecurityPolicy must keep 'wasm-unsafe-eval' for the WASM runtime: %q", contentSecurityPolicy)
 	}
 }
 

@@ -123,7 +123,7 @@ func Deserialize(data []byte) (*CompiledBytecode, error) {
 	// Read constants
 	constants := make([]value.Value, numConstants)
 	for i := uint32(0); i < numConstants; i++ {
-		c, err := deserializeConstant(buf, vMinor)
+		c, err := deserializeConstant(buf, vMinor, int(numConstants))
 		if err != nil {
 			return nil, fmt.Errorf("failed to deserialize constant %d: %w", i, err)
 		}
@@ -143,6 +143,10 @@ func Deserialize(data []byte) (*CompiledBytecode, error) {
 	instructions := make([]byte, insLen)
 	if _, err := io.ReadFull(buf, instructions); err != nil {
 		return nil, fmt.Errorf("failed to read instructions: %w", err)
+	}
+
+	if err := ValidateInstructions(instructions, int(numConstants)); err != nil {
+		return nil, fmt.Errorf("invalid bytecode: %w", err)
 	}
 
 	return &CompiledBytecode{
@@ -218,7 +222,7 @@ func serializeConstant(w *bytes.Buffer, v value.Value) error {
 	}
 }
 
-func deserializeConstant(r *bytes.Reader, versionMinor byte) (value.Value, error) {
+func deserializeConstant(r *bytes.Reader, versionMinor byte, numConstants int) (value.Value, error) {
 	tag, err := r.ReadByte()
 	if err != nil {
 		return value.Invalid(), err
@@ -258,7 +262,7 @@ func deserializeConstant(r *bytes.Reader, versionMinor byte) (value.Value, error
 		return value.String(s), nil
 
 	case TypeTagFunction:
-		fn, err := deserializeFunction(r, versionMinor)
+		fn, err := deserializeFunction(r, versionMinor, numConstants)
 		if err != nil {
 			return value.Invalid(), err
 		}
@@ -289,7 +293,7 @@ func deserializeConstant(r *bytes.Reader, versionMinor byte) (value.Value, error
 		}
 		values := make([]value.Value, numValues)
 		for i := uint32(0); i < numValues; i++ {
-			v, err := deserializeConstant(r, versionMinor)
+			v, err := deserializeConstant(r, versionMinor, numConstants)
 			if err != nil {
 				return value.Invalid(), err
 			}
@@ -351,7 +355,7 @@ func serializeFunction(w *bytes.Buffer, fn *value.Function) error {
 	return nil
 }
 
-func deserializeFunction(r *bytes.Reader, versionMinor byte) (*value.Function, error) {
+func deserializeFunction(r *bytes.Reader, versionMinor byte, numConstants int) (*value.Function, error) {
 	fn := &value.Function{}
 
 	// Name
@@ -418,6 +422,10 @@ func deserializeFunction(r *bytes.Reader, versionMinor byte) (*value.Function, e
 	fn.Body = make([]byte, bodyLen)
 	if _, err := io.ReadFull(r, fn.Body); err != nil {
 		return nil, err
+	}
+
+	if err := ValidateInstructions(fn.Body, numConstants); err != nil {
+		return nil, fmt.Errorf("invalid function %q body: %w", fn.Name, err)
 	}
 
 	return fn, nil

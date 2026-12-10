@@ -377,6 +377,61 @@ func formatInstruction(def *Definition, operands []int) string {
 	return fmt.Sprintf("ERROR: unhandled operandCount for %s\n", def.Name)
 }
 
+// constantIndexOperand marks, for each opcode that takes a 2-byte operand
+// indexing the shared constant pool, which operand slot (0-based) that index
+// is. Opcodes not listed here either take no constant-pool operand, or (for
+// OpGetGlobal/OpSetGlobal) index a fixed-size globals array that a uint16
+// operand can never overflow, so no bound check is needed for those.
+var constantIndexOperand = map[OpCode]int{
+	OpConstant:              0,
+	OpClosure:               0,
+	OpConstructADT:          0,
+	OpMatchADT:              0,
+	OpGetMember:             0,
+	OpLoadModule:            0,
+	OpCheckSecretCapability: 0,
+	OpStayGetState:          0,
+}
+
+// ValidateInstructions walks a decoded instruction stream and checks that:
+//   - every opcode is defined,
+//   - every instruction's operands are fully present (no truncation), and
+//   - every operand that indexes the constant pool is within bounds.
+//
+// A crafted or truncated .bone file can set an instruction stream that fails
+// any of these; without this check the VM would index past the end of a
+// slice and panic instead of returning an error (see issue #190).
+func ValidateInstructions(ins []byte, numConstants int) error {
+	i := 0
+	for i < len(ins) {
+		op := OpCode(ins[i])
+		def, err := Lookup(op)
+		if err != nil {
+			return fmt.Errorf("invalid instruction at offset %d: %w", i, err)
+		}
+
+		width := 0
+		for _, w := range def.OperandWidths {
+			width += w
+		}
+		if i+1+width > len(ins) {
+			return fmt.Errorf("truncated instruction at offset %d: %s needs %d operand byte(s), only %d remain",
+				i, def.Name, width, len(ins)-i-1)
+		}
+
+		operands, _ := ReadOperands(def, ins[i+1:])
+		if slot, ok := constantIndexOperand[op]; ok {
+			if operands[slot] >= numConstants {
+				return fmt.Errorf("invalid instruction at offset %d: %s references constant index %d, but only %d constant(s) exist",
+					i, def.Name, operands[slot], numConstants)
+			}
+		}
+
+		i += 1 + width
+	}
+	return nil
+}
+
 // Bytecode represents compiled bytecode
 type Bytecode struct {
 	Instructions Instructions

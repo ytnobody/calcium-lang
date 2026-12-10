@@ -503,8 +503,18 @@ func (vm *VM) popFrame() *Frame {
 	return f
 }
 
-// Run executes the bytecode
-func (vm *VM) Run(instructions bytecode.Instructions) error {
+// Run executes the bytecode. It is the top-level entry point for untrusted
+// bytecode, so a last-resort recover() converts any panic (e.g. from an
+// operand that validation missed) into a returned error instead of crashing
+// the process; proactive validation in bytecode.ValidateInstructions is the
+// primary defense (see issue #190).
+func (vm *VM) Run(instructions bytecode.Instructions) (runErr error) {
+	defer func() {
+		if r := recover(); r != nil {
+			runErr = fmt.Errorf("internal VM error: %v", r)
+		}
+	}()
+
 	// Set up main frame with these instructions
 	mainFn := &value.Function{
 		Name:      "<main>",

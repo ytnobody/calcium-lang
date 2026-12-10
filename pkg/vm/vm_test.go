@@ -2815,3 +2815,19 @@ func TestRejectedMatchArmDoesNotBindPatternFields(t *testing.T) {
 		t.Fatalf("the rejected arm bound x to 10")
 	}
 }
+
+// TestRunRecoversFromPanic is a regression test for issue #190: the main
+// frame's closure has no free variables, so OpGetFree indexes a nil slice.
+// bytecode.ValidateInstructions does not (and cannot, in general) bound-check
+// free-variable indices, since they depend on the closure that creates the
+// function at runtime. Run's recover() safety net must turn this panic into
+// a returned error instead of crashing the process.
+func TestRunRecoversFromPanic(t *testing.T) {
+	ins := bytecode.Make(bytecode.OpGetFree, 0)
+
+	vm := New(nil)
+	err := vm.Run(ins)
+	if err == nil {
+		t.Fatal("expected Run to return an error for an out-of-range free-variable index, got nil")
+	}
+}

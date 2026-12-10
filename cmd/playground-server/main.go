@@ -7,22 +7,53 @@
 //
 //	go run ./cmd/playground-server/
 //
-// Then open http://localhost:8080 in your browser.
+// Then open http://127.0.0.1:8080 in your browser.
+// To accept connections from other hosts (e.g. behind a reverse proxy in a
+// container), pass -addr explicitly, e.g. -addr :8080 or -addr 0.0.0.0:8080.
 package main
 
 import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
+// defaultAddr is localhost-only: bind wider explicitly via -addr, e.g. "-addr :8080"
+// or "-addr 0.0.0.0:8080", for deployments behind a reverse proxy/container.
+const defaultAddr = "127.0.0.1:8080"
+
+// isWildcardAddr reports whether addr listens on all network interfaces
+// (an empty host, "0.0.0.0", or "::").
+func isWildcardAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	return host == "" || host == "0.0.0.0" || host == "::"
+}
+
+// displayAddr turns a listen address into a browsable host:port, substituting
+// localhost for an empty/wildcard host (e.g. ":8080" -> "localhost:8080").
+func displayAddr(addr string) string {
+	if strings.HasPrefix(addr, ":") {
+		return "localhost" + addr
+	}
+	return addr
+}
+
 func main() {
-	addr := flag.String("addr", ":8080", "HTTP listen address")
+	addr := flag.String("addr", defaultAddr, "HTTP listen address")
 	dir := flag.String("dir", "playground", "Directory to serve (default: playground/)")
 	flag.Parse()
+
+	if isWildcardAddr(*addr) {
+		log.Printf("WARNING: listening on all network interfaces (%s); anyone on this network can reach the playground server", *addr)
+	}
 
 	// Resolve the playground directory relative to the binary location or cwd.
 	playgroundDir := *dir
@@ -41,7 +72,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/", addHeaders(http.FileServer(http.Dir(playgroundDir))))
 
-	fmt.Printf("Calcium Playground server listening on http://localhost%s\n", *addr)
+	fmt.Printf("Calcium Playground server listening on http://%s\n", displayAddr(*addr))
 	fmt.Printf("Serving files from: %s\n", playgroundDir)
 	fmt.Println()
 	fmt.Println("To build the WASM runtime first, run:")

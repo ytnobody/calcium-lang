@@ -87,12 +87,29 @@ func main() {
 	}
 }
 
-// addHeaders wraps a handler to add the necessary HTTP headers for WASM.
+// contentSecurityPolicy allows the playground's own assets plus the CDN it
+// loads CodeMirror from, and the inline <script>/<style> blocks in
+// playground/index.html; 'wasm-unsafe-eval' is required to run the compiled
+// WASM runtime.
+const contentSecurityPolicy = "default-src 'self'; " +
+	"script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdnjs.cloudflare.com; " +
+	"style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; " +
+	"object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+
+// addHeaders wraps a handler to add the necessary HTTP headers for WASM and
+// baseline security hardening.
 func addHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Required for SharedArrayBuffer in modern browsers.
 		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 		w.Header().Set("Cross-Origin-Embedder-Policy", "require-corp")
+
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if r.TLS != nil {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 
 		// Set correct MIME type for WASM.
 		if filepath.Ext(r.URL.Path) == ".wasm" {

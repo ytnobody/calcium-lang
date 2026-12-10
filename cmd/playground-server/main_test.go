@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"crypto/tls"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestDefaultAddrIsLocalhostOnly(t *testing.T) {
 	if defaultAddr != "127.0.0.1:8080" {
@@ -36,5 +41,65 @@ func TestDisplayAddr(t *testing.T) {
 		if got := displayAddr(addr); got != want {
 			t.Errorf("displayAddr(%q) = %q, want %q", addr, got, want)
 		}
+	}
+}
+
+func TestAddHeaders(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+
+	addHeaders(inner).ServeHTTP(rec, req)
+
+	want := map[string]string{
+		"Cross-Origin-Opener-Policy":   "same-origin",
+		"Cross-Origin-Embedder-Policy": "require-corp",
+		"Content-Security-Policy":      contentSecurityPolicy,
+		"X-Content-Type-Options":       "nosniff",
+		"Referrer-Policy":              "no-referrer",
+	}
+	for header, expected := range want {
+		if got := rec.Header().Get(header); got != expected {
+			t.Errorf("header %s = %q, want %q", header, got, expected)
+		}
+	}
+
+	// HSTS must only be sent over TLS; a plain HTTP request must not get it.
+	if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("Strict-Transport-Security = %q, want empty on non-TLS request", got)
+	}
+}
+
+func TestAddHeadersSetsHSTSOverTLS(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.TLS = &tls.ConnectionState{}
+	rec := httptest.NewRecorder()
+
+	addHeaders(inner).ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("Strict-Transport-Security"); got != "max-age=31536000" {
+		t.Errorf("Strict-Transport-Security = %q, want %q", got, "max-age=31536000")
+	}
+}
+
+func TestAddHeadersWasmContentType(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/calcium.wasm", nil)
+	rec := httptest.NewRecorder()
+
+	addHeaders(inner).ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("Content-Type"); got != "application/wasm" {
+		t.Errorf("Content-Type = %q, want %q", got, "application/wasm")
 	}
 }

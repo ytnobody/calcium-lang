@@ -239,6 +239,25 @@ func builtinRange(args ...value.Value) value.Value {
 		return value.Failure(value.String("range: expected 1, 2, or 3 arguments"))
 	}
 
+	// maxRangeElements caps how many elements a single range() call may
+	// produce, independent of the VM's step budget: from the VM's point of
+	// view range() is one instruction, but without this cap it can still
+	// allocate an unbounded slice and OOM the process (issue #211).
+	const maxRangeElements = 10_000_000
+	var count int64
+	if step > 0 {
+		if end > start {
+			count = (end - start + step - 1) / step
+		}
+	} else {
+		if start > end {
+			count = (start - end + (-step) - 1) / (-step)
+		}
+	}
+	if count > maxRangeElements {
+		return value.Failure(value.String(fmt.Sprintf("range: requested %d elements exceeds maximum of %d", count, maxRangeElements)))
+	}
+
 	var result []value.Value
 	if step > 0 {
 		for i := start; i < end; i += step {

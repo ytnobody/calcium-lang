@@ -180,6 +180,9 @@ type VM struct {
 	// Run options (import map, lock file, cached-only mode)
 	runOptions *RunOptions
 
+	// stepCount tracks executed instructions against runOptions.MaxSteps.
+	stepCount int64
+
 	// Source map for the main program (for runtime error messages)
 	sourceMap *bytecode.SourceMap
 
@@ -739,8 +742,23 @@ func (vm *VM) getBuiltin(index int) *value.Builtin {
 	return vm.builtins[index]
 }
 
+// errExecutionBudgetExceeded reports that the VM used more instructions than
+// RunOptions.MaxSteps allows. This is the primary defense against runaway
+// loops and tail-recursive infinite loops (see issue #211), which otherwise
+// never terminate and never hit the call-depth limit.
+func errExecutionBudgetExceeded(max int64) error {
+	return fmt.Errorf("execution budget exceeded (max %d steps)\nhint: this is often caused by an infinite or very large loop — check loop bounds and termination conditions", max)
+}
+
 // executeOpcode executes a single opcode
 func (vm *VM) executeOpcode(op bytecode.OpCode) error {
+	if vm.runOptions != nil && vm.runOptions.MaxSteps > 0 {
+		vm.stepCount++
+		if vm.stepCount > vm.runOptions.MaxSteps {
+			return errExecutionBudgetExceeded(vm.runOptions.MaxSteps)
+		}
+	}
+
 	ip := vm.currentFrame().ip
 	ins := vm.currentFrame().Instructions()
 

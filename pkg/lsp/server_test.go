@@ -49,6 +49,20 @@ func readRPCMessage(r *bufio.Reader) (map[string]json.RawMessage, error) {
 	return msg, json.Unmarshal(body, &msg)
 }
 
+// An attacker-controlled Content-Length must be rejected before readMessage
+// allocates a buffer for it, or a single header line can force an unbounded
+// allocation (issue #211). Deliberately no body is supplied: if the cap check
+// didn't run first, this would block forever in io.ReadFull instead of erroring.
+func TestReadMessage_RejectsOversizedContentLength(t *testing.T) {
+	in := strings.NewReader(fmt.Sprintf("Content-Length: %d\r\n\r\n", maxContentLength+1))
+	server := NewServer(in, io.Discard, log.New(io.Discard, "", 0))
+
+	_, err := server.readMessage()
+	if err == nil {
+		t.Fatal("expected an error for an oversized Content-Length, got nil")
+	}
+}
+
 // runServer is a helper that feeds input to the server and collects output
 func runServer(messages []any) []map[string]json.RawMessage {
 	var in bytes.Buffer

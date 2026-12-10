@@ -52,6 +52,11 @@ func (s *Server) Run() {
 	}
 }
 
+// maxContentLength caps the JSON-RPC body size readMessage will allocate for,
+// so an attacker-controlled Content-Length can't force an unbounded
+// allocation (issue #211).
+const maxContentLength = 10 * 1024 * 1024
+
 // readMessage reads one JSON-RPC message from the stream
 func (s *Server) readMessage() (map[string]json.RawMessage, error) {
 	// Read headers
@@ -79,6 +84,9 @@ func (s *Server) readMessage() (map[string]json.RawMessage, error) {
 	cl, err := strconv.Atoi(clStr)
 	if err != nil {
 		return nil, fmt.Errorf("invalid Content-Length: %v", err)
+	}
+	if cl < 0 || cl > maxContentLength {
+		return nil, fmt.Errorf("Content-Length %d exceeds maximum of %d", cl, maxContentLength)
 	}
 
 	// Read body

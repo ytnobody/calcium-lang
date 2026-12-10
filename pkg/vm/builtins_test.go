@@ -2301,6 +2301,40 @@ func TestHttpPostSecretTrustedSink(t *testing.T) {
 	}
 }
 
+// A response bigger than maxHttpResponseBodyBytes must be truncated rather than
+// read in full, or a malicious/misbehaving server can exhaust process memory
+// via a plain GET (issue #211). Uses httptest, not a real external request.
+func TestHttpGetTruncatesOversizedResponseBody(t *testing.T) {
+	const overBy = 1024
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		chunk := make([]byte, 1024*1024)
+		remaining := maxHttpResponseBodyBytes + overBy
+		for remaining > 0 {
+			n := len(chunk)
+			if remaining < n {
+				n = remaining
+			}
+			_, _ = w.Write(chunk[:n])
+			remaining -= n
+		}
+	}))
+	defer server.Close()
+
+	result := primitiveHttpGet(value.String(server.URL), value.HashVal(value.NewHash()))
+	if result.Type != value.TYPE_HASH {
+		t.Fatalf("expected response hash, got %s: %s", result.Type, result.String())
+	}
+	resp := result.AsHash()
+	body, ok := resp.Get(value.String("body"))
+	if !ok {
+		t.Fatal("expected body field")
+	}
+	if int64(len(body.AsString())) != maxHttpResponseBodyBytes {
+		t.Errorf("expected body truncated to %d bytes, got %d", maxHttpResponseBodyBytes, len(body.AsString()))
+	}
+}
+
 func TestHttpPostSecretRejectsWrongCapability(t *testing.T) {
 	scope := value.NewHash()
 	scope.Set(value.String("url"), value.String("https://example.com"))

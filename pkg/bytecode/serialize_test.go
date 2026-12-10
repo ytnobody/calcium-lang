@@ -365,11 +365,11 @@ func TestDeserializeRejectsOutOfRangeConstantIndexInFunctionBody(t *testing.T) {
 	buf.WriteByte(VersionMinor)
 	writeUint32(&buf, 1) // 1 constant: a function
 	buf.WriteByte(TypeTagFunction)
-	writeString(&buf, "f")       // name
-	writeString(&buf, "entry")   // module id
-	writeUint32(&buf, 0)         // parameters
-	writeUint32(&buf, 0)         // locals
-	buf.WriteByte(0)             // is_effect
+	writeString(&buf, "f")      // name
+	writeString(&buf, "entry")  // module id
+	writeUint32(&buf, 0)        // parameters
+	writeUint32(&buf, 0)        // locals
+	buf.WriteByte(0)            // is_effect
 	body := Make(OpConstant, 9) // only 1 constant exists, index 9 is out of range
 	writeUint32(&buf, uint32(len(body)))
 	buf.Write(body)

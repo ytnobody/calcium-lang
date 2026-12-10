@@ -101,19 +101,23 @@ func installModuleRecursive(projectRoot, author, name, version string, lock *Loc
 
 	resolvedVersion := versionInfo.Version
 	if resolvedVersion == "" || resolvedVersion == "null" {
-		resolvedVersion = versionInfo.Commit[:8]
+		resolvedVersion = versionInfo.Commit[:min(8, len(versionInfo.Commit))]
 	}
 
 	fmt.Printf("%sInstalling %s/%s@%s...\n", indent, author, name, resolvedVersion)
 
 	// Determine install directory
 	var installDir string
+	var dirErr error
 	if global {
 		// Global: ~/.calcium/cache/author/name
-		installDir = filepath.Join(getGlobalCacheDir(), author, name)
+		installDir, dirErr = safeJoin(getGlobalCacheDir(), author, name)
 	} else {
 		// Local: projectRoot/calcium_modules/author/name
-		installDir = filepath.Join(projectRoot, ModulesDir, author, name)
+		installDir, dirErr = safeJoin(projectRoot, ModulesDir, author, name)
+	}
+	if dirErr != nil {
+		return fmt.Errorf("refusing to install %s/%s: %w", author, name, dirErr)
 	}
 
 	if err := os.MkdirAll(installDir, 0755); err != nil {

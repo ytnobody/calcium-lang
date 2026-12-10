@@ -384,6 +384,94 @@ func TestParseModuleSpec(t *testing.T) {
 	}
 }
 
+// ---- Path traversal regression tests (issue #188) ----
+
+func TestParseModuleSpec_RejectsPathTraversal(t *testing.T) {
+	specs := []string{
+		"alice/../../../tmp/pwn",
+		"../../etc/passwd/mymod",
+		"alice/..",
+		"../alice/mymod",
+		"alice/mymod/../../x",
+		"./alice/mymod",
+	}
+	for _, spec := range specs {
+		if _, _, _, err := ParseModuleSpec(spec); err == nil {
+			t.Errorf("ParseModuleSpec(%q) expected error, got none", spec)
+		}
+	}
+}
+
+func TestSafeJoin_RejectsEscape(t *testing.T) {
+	base := t.TempDir()
+	if _, err := safeJoin(base, "..", "..", "tmp", "pwn"); err == nil {
+		t.Error("safeJoin() expected error for path escaping base, got none")
+	}
+	if _, err := safeJoin(base, "alice", "mymod"); err != nil {
+		t.Errorf("safeJoin() unexpected error for safe path: %v", err)
+	}
+}
+
+func TestLoadLockFile_RejectsPathTraversal(t *testing.T) {
+	dir := t.TempDir()
+	lockContent := `[[modules]]
+name = "../../pwn2"
+author = ".."
+version = "1.0.0"
+commit = "abc12345"
+`
+	if err := os.WriteFile(filepath.Join(dir, LockFileName), []byte(lockContent), 0644); err != nil {
+		t.Fatalf("failed to write calcium.lock: %v", err)
+	}
+
+	if _, err := LoadLockFile(dir); err == nil {
+		t.Error("LoadLockFile() expected error for traversal entries, got none")
+	}
+}
+
+// TestAdd_PathTraversal_RejectedNoWrite proves that a module spec containing
+// "../" is rejected before any install directory is created, and that no
+// file is written outside the intended cache directory (issue #188).
+func TestAdd_PathTraversal_RejectedNoWrite(t *testing.T) {
+	home, homeCleanup := tempHome(t)
+	defer homeCleanup()
+
+	// Sibling directory to the cache dir that a traversal payload would target.
+	outsideDir := filepath.Join(home, "..", "pwn-outside")
+	defer os.RemoveAll(outsideDir)
+
+	dir := t.TempDir()
+	old, _ := os.Getwd()
+	os.Chdir(dir)
+	defer os.Chdir(old)
+
+	err := Add("alice/../../../tmp/pwn", true)
+	if err == nil {
+		t.Fatal("Add() with path-traversal spec expected error, got none")
+	}
+
+	if _, statErr := os.Stat(outsideDir); !os.IsNotExist(statErr) {
+		t.Errorf("expected no file written outside cache dir, but %s exists", outsideDir)
+	}
+	// Nothing should have been created under the global cache dir either,
+	// since the spec itself must be rejected first.
+	cacheDir := filepath.Join(home, ".calcium", "cache")
+	entries, _ := os.ReadDir(cacheDir)
+	if len(entries) != 0 {
+		t.Errorf("expected empty cache dir, found entries: %v", entries)
+	}
+}
+
+func TestRemove_PathTraversal_Rejected(t *testing.T) {
+	_, cleanup := tempProject(t)
+	defer cleanup()
+
+	err := Remove("alice/../../../tmp/pwn")
+	if err == nil {
+		t.Error("Remove() with path-traversal spec expected error, got none")
+	}
+}
+
 // ---- GetIndexPath ----
 
 func TestGetIndexPath(t *testing.T) {

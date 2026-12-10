@@ -795,6 +795,43 @@ func TestEnsureCacheDir(t *testing.T) {
 	}
 }
 
+// TestGetModuleCachePath_RejectsPathTraversal proves that a module
+// author/name containing ".." is rejected before any filesystem path is
+// built, and that ensureCacheDir does not create anything outside the
+// cache directory (issue #188).
+func TestGetModuleCachePath_RejectsPathTraversal(t *testing.T) {
+	cases := []struct {
+		author, name string
+	}{
+		{"..", "pwn"},
+		{"alice", "../../../tmp/pwn"},
+		{"../../etc", "passwd"},
+		{"alice/../..", "pwn"},
+	}
+	for _, c := range cases {
+		if _, err := getModuleCachePath(c.author, c.name); err == nil {
+			t.Errorf("getModuleCachePath(%q, %q) expected error, got none", c.author, c.name)
+		}
+	}
+}
+
+func TestEnsureCacheDir_RejectsPathTraversal(t *testing.T) {
+	tmpDir := t.TempDir()
+	origHome := os.Getenv("HOME")
+	os.Setenv("HOME", tmpDir)
+	defer os.Setenv("HOME", origHome)
+
+	outsideDir := filepath.Join(tmpDir, "..", "pwn-outside")
+	defer os.RemoveAll(outsideDir)
+
+	if err := ensureCacheDir("..", "../../pwn"); err == nil {
+		t.Error("ensureCacheDir() with traversal payload expected error, got none")
+	}
+	if _, statErr := os.Stat(outsideDir); !os.IsNotExist(statErr) {
+		t.Errorf("expected no directory created outside cache dir, but %s exists", outsideDir)
+	}
+}
+
 func TestReadCachedModuleNotFound(t *testing.T) {
 	content := readCachedModule("/nonexistent/path")
 	if content != nil {

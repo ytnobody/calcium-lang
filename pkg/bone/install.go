@@ -60,7 +60,10 @@ func installFromLock(projectRoot string, mod LockedModule) error {
 	fmt.Printf("Installing %s/%s@%s...\n", mod.Author, mod.Name, version)
 
 	// Determine install directory
-	installDir := filepath.Join(projectRoot, ModulesDir, mod.Author, mod.Name)
+	installDir, err := safeJoin(projectRoot, ModulesDir, mod.Author, mod.Name)
+	if err != nil {
+		return fmt.Errorf("refusing to install %s: %w", moduleKey, err)
+	}
 
 	if err := os.MkdirAll(installDir, 0755); err != nil {
 		return fmt.Errorf("failed to create install directory: %w", err)

@@ -3,7 +3,6 @@ package bone
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 // Remove removes an installed module
@@ -45,13 +44,19 @@ func Remove(moduleSpec string) error {
 	}
 
 	// Remove module directory
-	modulesDir := filepath.Join(projectRoot, ModulesDir, author, name)
+	modulesDir, err := safeJoin(projectRoot, ModulesDir, author, name)
+	if err != nil {
+		return fmt.Errorf("refusing to remove %s/%s: %w", author, name, err)
+	}
 	if err := os.RemoveAll(modulesDir); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: failed to remove directory %s: %v\n", modulesDir, err)
 	}
 
 	// Clean up empty author directory
-	authorDir := filepath.Join(projectRoot, ModulesDir, author)
+	authorDir, err := safeJoin(projectRoot, ModulesDir, author)
+	if err != nil {
+		return fmt.Errorf("refusing to clean up author dir for %s: %w", author, err)
+	}
 	entries, _ := os.ReadDir(authorDir)
 	if len(entries) == 0 {
 		os.Remove(authorDir)

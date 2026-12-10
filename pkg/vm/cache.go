@@ -7,11 +7,24 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/ytnobody/calcium-lang/pkg/bone"
 )
+
+// moduleComponentRe restricts author/name (and GitHub author/repo) path
+// segments to characters safe for filesystem paths, rejecting "..", "/",
+// and other path-traversal payloads (issue #188).
+var moduleComponentRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
+
+func validateModuleComponent(s string) error {
+	if !moduleComponentRe.MatchString(s) {
+		return fmt.Errorf("invalid module path component %q", s)
+	}
+	return nil
+}
 
 // getCacheDir returns the path to the module cache directory
 func getCacheDir() string {
@@ -23,14 +36,26 @@ func getCacheDir() string {
 	return filepath.Join(home, ".calcium", "cache")
 }
 
-// getModuleCachePath returns the path to a specific module's cache directory
-func getModuleCachePath(author, name string) string {
-	return filepath.Join(getCacheDir(), author, name)
+// getModuleCachePath returns the path to a specific module's cache directory.
+// It rejects author/name values that could escape the cache directory
+// (e.g. containing "..") to prevent path traversal (issue #188).
+func getModuleCachePath(author, name string) (string, error) {
+	if err := validateModuleComponent(author); err != nil {
+		return "", err
+	}
+	if err := validateModuleComponent(name); err != nil {
+		return "", err
+	}
+	return filepath.Join(getCacheDir(), author, name), nil
 }
 
 // ensureCacheDir creates the cache directory for a module if it doesn't exist
 func ensureCacheDir(author, name string) error {
-	return os.MkdirAll(getModuleCachePath(author, name), 0755)
+	path, err := getModuleCachePath(author, name)
+	if err != nil {
+		return err
+	}
+	return os.MkdirAll(path, 0755)
 }
 
 // readCachedModule reads a module from the cache directory
@@ -293,13 +318,17 @@ func ClearCache() error {
 // FetchAndCacheModule fetches a remote module and caches it
 // Returns the cached content and any error
 func FetchAndCacheModule(author, name string) ([]byte, error) {
+	cacheDir, err := getModuleCachePath(author, name)
+	if err != nil {
+		return nil, err
+	}
+
 	content := fetchFromGitHubDirect(author, name)
 	if content == nil {
 		return nil, fmt.Errorf("module not found: %s/%s", author, name)
 	}
 
 	// Save to cache
-	cacheDir := getModuleCachePath(author, name)
 	if err := saveToCacheDir(cacheDir, "mod.ca", content); err != nil {
 		return content, fmt.Errorf("failed to cache module: %w", err)
 	}
@@ -313,6 +342,10 @@ func FetchAndCacheGitHubURL(url string) ([]byte, error) {
 	if author == "" || repo == "" {
 		return nil, fmt.Errorf("invalid GitHub URL: %s", url)
 	}
+	cacheDir, err := getModuleCachePath(author, repo)
+	if err != nil {
+		return nil, err
+	}
 
 	// Try main branch first, then master
 	content := fetchRawGitHub(author, repo, "main", "mod.ca")
@@ -324,7 +357,6 @@ func FetchAndCacheGitHubURL(url string) ([]byte, error) {
 	}
 
 	// Save to cache
-	cacheDir := getModuleCachePath(author, repo)
 	if err := saveToCacheDir(cacheDir, "mod.ca", content); err != nil {
 		return content, fmt.Errorf("failed to cache module: %w", err)
 	}
@@ -334,6 +366,9 @@ func FetchAndCacheGitHubURL(url string) ([]byte, error) {
 
 // IsModuleCached checks if a module is already cached
 func IsModuleCached(author, name string) bool {
-	cacheDir := getModuleCachePath(author, name)
+	cacheDir, err := getModuleCachePath(author, name)
+	if err != nil {
+		return false
+	}
 	return readCachedModule(cacheDir) != nil
 }

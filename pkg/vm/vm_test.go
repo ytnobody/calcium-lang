@@ -1585,7 +1585,10 @@ func TestParseGitHubURL(t *testing.T) {
 // Test cache directory path generation
 func TestCachePaths(t *testing.T) {
 	// Test getModuleCachePath
-	path := getModuleCachePath("ytnobody", "json")
+	path, err := getModuleCachePath("ytnobody", "json")
+	if err != nil {
+		t.Fatalf("getModuleCachePath returned error: %v", err)
+	}
 	if path == "" {
 		t.Error("getModuleCachePath returned empty path")
 	}

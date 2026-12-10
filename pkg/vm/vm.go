@@ -1941,6 +1941,9 @@ func (vm *VM) callClosure(cl *value.Closure, numArgs int) error {
 	}
 
 	frame := NewFrame(cl, vm.sp-numArgs)
+	if frame.basePointer+cl.Fn.NumLocals > StackSize {
+		return fmt.Errorf("stack overflow (function requires %d local slots, exceeding %d-slot stack)", cl.Fn.NumLocals, StackSize)
+	}
 	if err := vm.pushFrame(frame); err != nil {
 		return err
 	}
@@ -2000,6 +2003,10 @@ func (vm *VM) tailCallClosure(cl *value.Closure, numArgs int) error {
 	}
 
 	frame := vm.currentFrame()
+
+	if frame.basePointer+cl.Fn.NumLocals > StackSize {
+		return fmt.Errorf("stack overflow (function requires %d local slots, exceeding %d-slot stack)", cl.Fn.NumLocals, StackSize)
+	}
 
 	// Copy arguments to the current frame's base pointer position
 	// Arguments are at stack[sp-1-numArgs .. sp-1] (callee is at sp-1-numArgs)

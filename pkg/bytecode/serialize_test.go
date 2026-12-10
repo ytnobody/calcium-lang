@@ -379,3 +379,52 @@ func TestDeserializeRejectsOutOfRangeConstantIndexInFunctionBody(t *testing.T) {
 		t.Fatal("expected Deserialize to reject an out-of-range constant index in a function body, got nil error")
 	}
 }
+
+// A crafted .bone with an oversized NumLocals must be rejected at deserialization
+// (issue #212), not accepted and left to panic+recover when the VM later adds it
+// to the stack pointer.
+func TestDeserializeRejectsOversizedNumLocals(t *testing.T) {
+	var buf bytes.Buffer
+	buf.WriteString(MagicNumber)
+	buf.WriteByte(VersionMajor)
+	buf.WriteByte(VersionMinor)
+	writeUint32(&buf, 1)
+	buf.WriteByte(TypeTagFunction)
+	writeString(&buf, "f")
+	writeString(&buf, "entry") // module_id (1.1+)
+	writeUint32(&buf, 0)       // parameters
+	writeUint32(&buf, 1<<20)   // locals: far beyond the 65536-slot stack
+	buf.WriteByte(0)           // is_effect
+	writeUint32(&buf, 0)       // body length
+	writeUint32(&buf, 0)       // instruction length
+
+	_, err := Deserialize(buf.Bytes())
+	if err == nil {
+		t.Fatal("expected deserialize to reject an oversized NumLocals, got nil error")
+	}
+}
+
+// ModuleID read from a .bone file is attacker-controlled; SanitizeModuleIDs is
+// what a loader calls to stop a crafted file from claiming "entry" (or any
+// allow-listed module) to bypass Secret capability checks (issue #212).
+func TestSanitizeModuleIDsOverwritesEntryClaim(t *testing.T) {
+	cb := &CompiledBytecode{
+		Constants: []value.Value{
+			value.Func(&value.Function{Name: "f", ModuleID: "entry"}),
+			value.ADTVal(&value.ADT{
+				TypeName: "T",
+				Tag:      "V",
+				Values:   []value.Value{value.Func(&value.Function{Name: "g", ModuleID: "entry"})},
+			}),
+		},
+	}
+
+	SanitizeModuleIDs(cb, "<unknown>")
+
+	if got := cb.Constants[0].AsFunction().ModuleID; got != "<unknown>" {
+		t.Errorf("top-level function ModuleID = %q, want %q", got, "<unknown>")
+	}
+	if got := cb.Constants[1].AsADT().Values[0].AsFunction().ModuleID; got != "<unknown>" {
+		t.Errorf("nested function ModuleID = %q, want %q", got, "<unknown>")
+	}
+}

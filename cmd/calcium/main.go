@@ -100,7 +100,19 @@ const version = "0.2.0"
 const packMagic = "BONEPACK"
 
 func main() {
+	// Guard against a bare panic printing a Go stack trace (which exposes
+	// build-machine absolute paths) to stderr. Any caller embedding calcium
+	// and collecting stderr would otherwise leak that internal detail.
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "internal error: %v\n", r)
+			os.Exit(1)
+		}
+	}()
+	run()
+}
 
+func run() {
 	// Check if this binary has embedded .bone data
 	if tryRunEmbedded() {
 		return

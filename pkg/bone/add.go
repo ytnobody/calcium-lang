@@ -62,7 +62,7 @@ func Add(moduleSpec string, global bool) error {
 	}
 
 	// Install module and its dependencies
-	if err := installModuleRecursive(projectRoot, author, name, version, lock, installed, 0, global); err != nil {
+	if err := installModuleRecursive(projectRoot, author, name, version, lock, installed, 0, global, nil); err != nil {
 		return err
 	}
 
@@ -76,10 +76,25 @@ func Add(moduleSpec string, global bool) error {
 	return nil
 }
 
-// installModuleRecursive installs a module and its dependencies recursively
-func installModuleRecursive(projectRoot, author, name, version string, lock *LockFile, installed map[string]bool, depth int, global bool) error {
+// maxDependencyDepth bounds the dependency resolution recursion so a
+// maliciously long (or cyclic) chain in a remote meta.toml can't blow the stack.
+const maxDependencyDepth = 32
+
+// installModuleRecursive installs a module and its dependencies recursively.
+// path holds the chain of module keys currently being resolved (root first),
+// used to detect cycles before they recurse back into an in-progress module.
+func installModuleRecursive(projectRoot, author, name, version string, lock *LockFile, installed map[string]bool, depth int, global bool, path []string) error {
 	moduleKey := author + "/" + name
 	indent := strings.Repeat("  ", depth)
+
+	if depth > maxDependencyDepth {
+		return fmt.Errorf("dependency chain too deep (> %d): %s", maxDependencyDepth, strings.Join(append(path, moduleKey), " -> "))
+	}
+	for _, p := range path {
+		if p == moduleKey {
+			return fmt.Errorf("circular dependency detected: %s", strings.Join(append(path, moduleKey), " -> "))
+		}
+	}
 
 	// Skip if already installed
 	if installed[moduleKey] {
@@ -154,13 +169,14 @@ func installModuleRecursive(projectRoot, author, name, version string, lock *Loc
 	// Install dependencies
 	if len(meta.Dependencies) > 0 {
 		fmt.Printf("%s  Dependencies:\n", indent)
+		childPath := append(append([]string{}, path...), moduleKey)
 		for depSpec, dep := range meta.Dependencies {
 			depAuthor, depName, _, err := ParseModuleSpec(depSpec)
 			if err != nil {
 				return fmt.Errorf("invalid dependency spec %q: %w", depSpec, err)
 			}
 
-			if err := installModuleRecursive(projectRoot, depAuthor, depName, dep.Version, lock, installed, depth+1, global); err != nil {
+			if err := installModuleRecursive(projectRoot, depAuthor, depName, dep.Version, lock, installed, depth+1, global, childPath); err != nil {
 				return fmt.Errorf("failed to install dependency %s: %w", depSpec, err)
 			}
 		}

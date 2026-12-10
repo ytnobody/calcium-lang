@@ -159,6 +159,48 @@ func lockedCommit(author, name string) (commit string, ok bool) {
 	return "", false
 }
 
+// lockedFiles looks up calcium.lock (same project resolution as lockedCommit)
+// for the content-hash map recorded for author/name by `bone add`. It
+// returns ok=false if there is no project, no lock file, or no matching
+// entry with hashes recorded (e.g. an older lock written before #207).
+func lockedFiles(author, name string) (files map[string]string, ok bool) {
+	projectRoot, err := bone.FindProjectRoot()
+	if err != nil || projectRoot == "" {
+		return nil, false
+	}
+	lock, err := bone.LoadLockFile(projectRoot)
+	if err != nil {
+		return nil, false
+	}
+	for _, m := range lock.Modules {
+		if m.Author == author && m.Name == name && len(m.Files) > 0 {
+			return m.Files, true
+		}
+	}
+	return nil, false
+}
+
+// verifyLockedContent checks content against the "mod.ca" hash recorded in
+// calcium.lock for author/name, if any. It fails closed: when a lock entry
+// records a hash, content that doesn't match it is refused, whether that
+// content came from a fresh fetch or from a local/global cache hit. When
+// there is no lock entry (or no recorded hash), it is a no-op - that case is
+// first-use trust, handled by fetchRemoteModule's caller.
+func verifyLockedContent(author, name string, content []byte) error {
+	files, ok := lockedFiles(author, name)
+	if !ok {
+		return nil
+	}
+	expected, ok := files["mod.ca"]
+	if !ok {
+		return nil
+	}
+	if !VerifyFileHash(content, expected) {
+		return fmt.Errorf("module %s/%s content does not match the hash recorded in calcium.lock; refusing to load (possible tampering or a corrupted cache)", author, name)
+	}
+	return nil
+}
+
 // fetchFromGitHubAtCommit fetches a module pinned to an exact commit SHA,
 // trying the same repo-name conventions as fetchFromGitHubDirect. Unlike
 // fetching "main"/"master", a commit SHA is immutable, so this cannot be

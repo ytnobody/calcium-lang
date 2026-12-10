@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,6 +25,80 @@ func writeLockedProject(t *testing.T, author, name, commit string) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
+}
+
+// writeLockedProjectWithFiles is like writeLockedProject, but also records
+// a content hash for "mod.ca" in the lock entry's [modules.files] table.
+func writeLockedProjectWithFiles(t *testing.T, author, name, commit, modCaHash string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "meta.toml"), []byte("name = \"proj\"\nversion = \"0.1.0\"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	lock := "[[modules]]\n" +
+		"name = \"" + name + "\"\n" +
+		"author = \"" + author + "\"\n" +
+		"version = \"1.0.0\"\n" +
+		"commit = \"" + commit + "\"\n" +
+		"[modules.files]\n" +
+		"\"mod.ca\" = \"" + modCaHash + "\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "calcium.lock"), []byte(lock), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+}
+
+func sha256Hex(content []byte) string {
+	h := sha256.Sum256(content)
+	return hex.EncodeToString(h[:])
+}
+
+// TestLoadRemoteModule_HashMismatchFailsClosed proves the core #207 fix: a
+// lock entry with a recorded "mod.ca" hash that doesn't match the actual
+// cached content must cause LoadRemoteModule to fail, not silently load it.
+func TestLoadRemoteModule_HashMismatchFailsClosed(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	writeLockedProjectWithFiles(t, "alice", "mymod", "deadbeef00000000000000000000000000000000", sha256Hex([]byte("trusted content")))
+
+	globalDir, err := getModuleCachePath("alice", "mymod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveToCacheDir(globalDir, "mod.ca", []byte("tampered content")); err != nil {
+		t.Fatal(err)
+	}
+
+	vm := New(nil)
+	vm.runOptions = DefaultRunOptions()
+	vm.runOptions.CachedOnly = true // force the cache-hit path, no network
+
+	if _, err := vm.LoadRemoteModule("alice", "mymod"); err == nil {
+		t.Fatal("expected an error when cached content doesn't match calcium.lock's recorded hash")
+	}
+}
+
+// TestLoadRemoteModule_HashMatchSucceeds proves a module whose cached
+// content matches the recorded hash loads successfully.
+func TestLoadRemoteModule_HashMatchSucceeds(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	content := []byte("func foo() = 1;")
+	writeLockedProjectWithFiles(t, "alice", "mymod", "deadbeef00000000000000000000000000000000", sha256Hex(content))
+
+	globalDir, err := getModuleCachePath("alice", "mymod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveToCacheDir(globalDir, "mod.ca", content); err != nil {
+		t.Fatal(err)
+	}
+
+	vm := New(nil)
+	vm.runOptions = DefaultRunOptions()
+	vm.runOptions.CachedOnly = true
+
+	if _, err := vm.LoadRemoteModule("alice", "mymod"); err != nil {
+		t.Fatalf("unexpected error loading a module whose content matches the recorded hash: %v", err)
+	}
 }
 
 func TestLockedCommit_ReturnsPinnedCommit(t *testing.T) {

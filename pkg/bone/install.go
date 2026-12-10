@@ -1,6 +1,8 @@
 package bone
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -78,6 +80,16 @@ func installFromLock(projectRoot string, mod LockedModule) error {
 	content, err := FetchFile(meta.SourceURL, mod.Commit, entry)
 	if err != nil {
 		return fmt.Errorf("failed to fetch %s: %w", entry, err)
+	}
+
+	// If calcium.lock recorded a content hash for this module (written by
+	// `bone add`), verify the fetched content matches it and fail closed on
+	// mismatch rather than installing possibly-tampered content.
+	if expected, ok := mod.Files["mod.ca"]; ok {
+		actual := sha256.Sum256(content)
+		if hex.EncodeToString(actual[:]) != expected {
+			return fmt.Errorf("content hash mismatch for %s: calcium.lock expects %s but fetched content does not match (possible tampering or a stale lock entry)", moduleKey, expected)
+		}
 	}
 
 	// Save entry file (always as mod.ca for consistency)

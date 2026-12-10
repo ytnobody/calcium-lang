@@ -412,6 +412,12 @@ func (vm *VM) LoadRemoteModule(author, name string) (*value.Module, error) {
 		moduleDir = globalDir
 	}
 
+	// Verify content against calcium.lock's recorded hash, if any, whether
+	// content came from a cache hit above or a fresh fetch (issue #207).
+	if err := verifyLockedContent(author, name, content); err != nil {
+		return nil, err
+	}
+
 	// Compile and cache the module
 	return vm.compileAndCacheRemoteModule(cacheKey, content, moduleDir)
 }
@@ -481,6 +487,12 @@ func (vm *VM) LoadGitHubURLModule(url string) (*value.Module, error) {
 		}
 		// Save to cache
 		saveToCacheDir(cacheDir, "mod.ca", content) //nolint:errcheck // TODO: Handle error properly
+	}
+
+	// Verify content against calcium.lock's recorded hash, if any, whether
+	// content came from a cache hit above or a fresh fetch (issue #207).
+	if err := verifyLockedContent(author, repo, content); err != nil {
+		return nil, err
 	}
 
 	// Compile and cache the module

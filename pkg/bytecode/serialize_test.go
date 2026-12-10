@@ -391,12 +391,12 @@ func TestDeserializeRejectsOversizedNumLocals(t *testing.T) {
 	writeUint32(&buf, 1)
 	buf.WriteByte(TypeTagFunction)
 	writeString(&buf, "f")
-	writeString(&buf, "entry")  // module_id (1.1+)
-	writeUint32(&buf, 0)        // parameters
-	writeUint32(&buf, 1<<20)    // locals: far beyond the 65536-slot stack
-	buf.WriteByte(0)            // is_effect
-	writeUint32(&buf, 0)        // body length
-	writeUint32(&buf, 0)        // instruction length
+	writeString(&buf, "entry") // module_id (1.1+)
+	writeUint32(&buf, 0)       // parameters
+	writeUint32(&buf, 1<<20)   // locals: far beyond the 65536-slot stack
+	buf.WriteByte(0)           // is_effect
+	writeUint32(&buf, 0)       // body length
+	writeUint32(&buf, 0)       // instruction length
 
 	_, err := Deserialize(buf.Bytes())
 	if err == nil {

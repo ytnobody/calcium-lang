@@ -1,6 +1,8 @@
 package bone
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -146,7 +148,9 @@ func installModuleRecursive(projectRoot, author, name, version string, lock *Loc
 
 	// Update lock file entry (only for local installs)
 	if !global {
-		updateLockEntry(lock, author, name, resolvedVersion, versionInfo.Commit)
+		contentHash := sha256.Sum256(content)
+		updateLockEntry(lock, author, name, resolvedVersion, versionInfo.Commit,
+			map[string]string{"mod.ca": hex.EncodeToString(contentHash[:])})
 	}
 
 	fmt.Printf("%s+ %s/%s@%s\n", indent, author, name, resolvedVersion)
@@ -170,7 +174,7 @@ func installModuleRecursive(projectRoot, author, name, version string, lock *Loc
 }
 
 // updateLockEntry updates or adds a module entry in the lock file
-func updateLockEntry(lock *LockFile, author, name, version, commit string) {
+func updateLockEntry(lock *LockFile, author, name, version, commit string, files map[string]string) {
 	// Remove existing entry if present
 	newModules := make([]LockedModule, 0, len(lock.Modules)+1)
 	for _, m := range lock.Modules {
@@ -185,6 +189,7 @@ func updateLockEntry(lock *LockFile, author, name, version, commit string) {
 		Author:  author,
 		Version: version,
 		Commit:  commit,
+		Files:   files,
 	})
 	lock.Modules = newModules
 }

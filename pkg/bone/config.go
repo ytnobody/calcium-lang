@@ -182,10 +182,11 @@ type LockFile struct {
 
 // LockedModule represents a locked dependency
 type LockedModule struct {
-	Name    string `toml:"name"`
-	Author  string `toml:"author"`
-	Version string `toml:"version"`
-	Commit  string `toml:"commit"`
+	Name    string            `toml:"name"`
+	Author  string            `toml:"author"`
+	Version string            `toml:"version"`
+	Commit  string            `toml:"commit"`
+	Files   map[string]string `toml:"files,omitempty"` // filename -> sha256 hash, matching pkg/vm.ModuleLock.Files
 }
 
 // VersionInfo represents version information from Boneyard

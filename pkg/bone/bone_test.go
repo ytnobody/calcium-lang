@@ -1,6 +1,8 @@
 package bone
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -498,7 +500,7 @@ func TestGetIndexPath(t *testing.T) {
 
 func TestUpdateLockEntry_Add(t *testing.T) {
 	lock := &LockFile{Modules: []LockedModule{}}
-	updateLockEntry(lock, "alice", "mymod", "1.0.0", "abcd1234")
+	updateLockEntry(lock, "alice", "mymod", "1.0.0", "abcd1234", map[string]string{"mod.ca": "deadbeef"})
 
 	if len(lock.Modules) != 1 {
 		t.Fatalf("len(Modules) = %d, want 1", len(lock.Modules))
@@ -518,7 +520,7 @@ func TestUpdateLockEntry_Update(t *testing.T) {
 			{Name: "other", Author: "bob", Version: "2.0.0", Commit: "xyz"},
 		},
 	}
-	updateLockEntry(lock, "alice", "mymod", "1.1.0", "newcommit")
+	updateLockEntry(lock, "alice", "mymod", "1.1.0", "newcommit", map[string]string{"mod.ca": "cafebabe"})
 
 	if len(lock.Modules) != 2 {
 		t.Fatalf("len(Modules) = %d, want 2", len(lock.Modules))
@@ -1050,6 +1052,78 @@ func TestInstall_WithModules(t *testing.T) {
 	}
 }
 
+// mockServerModCaHash is the sha256 of the mod.ca content newMockServer serves.
+func mockServerModCaHash() string {
+	h := sha256.Sum256([]byte("// Test module content\nnamespace testmod;\n"))
+	return hex.EncodeToString(h[:])
+}
+
+// TestInstall_FilesHashMatchSucceeds proves a lock entry whose recorded
+// "mod.ca" hash matches the fetched content installs successfully.
+func TestInstall_FilesHashMatchSucceeds(t *testing.T) {
+	srv := newMockServer(t)
+	cleanup := setMockRegistry(t, srv.URL)
+	defer cleanup()
+
+	dir, projCleanup := tempProject(t)
+	defer projCleanup()
+
+	lock := &LockFile{
+		Modules: []LockedModule{
+			{
+				Name: "testmod", Author: "testauthor", Version: "1.0.0", Commit: "abc1234567890",
+				Files: map[string]string{"mod.ca": mockServerModCaHash()},
+			},
+		},
+	}
+	if err := SaveLockFile(dir, lock); err != nil {
+		t.Fatalf("SaveLockFile() unexpected error: %v", err)
+	}
+
+	if err := Install(); err != nil {
+		t.Errorf("Install() unexpected error: %v", err)
+	}
+
+	modFile := filepath.Join(dir, ModulesDir, "testauthor", "testmod", "mod.ca")
+	if _, err := os.Stat(modFile); os.IsNotExist(err) {
+		t.Error("expected mod.ca to be installed when the recorded hash matches")
+	}
+}
+
+// TestInstall_FilesHashMismatchFailsClosed proves issue #207's core fix for
+// the install path: a lock entry whose recorded "mod.ca" hash doesn't match
+// the content actually fetched from the registry must cause Install() to
+// fail, and must not write the mismatched content to disk.
+func TestInstall_FilesHashMismatchFailsClosed(t *testing.T) {
+	srv := newMockServer(t)
+	cleanup := setMockRegistry(t, srv.URL)
+	defer cleanup()
+
+	dir, projCleanup := tempProject(t)
+	defer projCleanup()
+
+	lock := &LockFile{
+		Modules: []LockedModule{
+			{
+				Name: "testmod", Author: "testauthor", Version: "1.0.0", Commit: "abc1234567890",
+				Files: map[string]string{"mod.ca": "0000000000000000000000000000000000000000000000000000000000000000"},
+			},
+		},
+	}
+	if err := SaveLockFile(dir, lock); err != nil {
+		t.Fatalf("SaveLockFile() unexpected error: %v", err)
+	}
+
+	if err := Install(); err == nil {
+		t.Fatal("expected Install() to fail when fetched content doesn't match calcium.lock's recorded hash")
+	}
+
+	modFile := filepath.Join(dir, ModulesDir, "testauthor", "testmod", "mod.ca")
+	if _, err := os.Stat(modFile); !os.IsNotExist(err) {
+		t.Error("expected mod.ca to NOT be written when the content hash mismatches")
+	}
+}
+
 // ---- Add with mock server ----
 
 func TestAdd_Global(t *testing.T) {
@@ -1087,8 +1161,34 @@ func TestAdd_Local(t *testing.T) {
 
 	// Verify module was installed
 	modFile := filepath.Join(dir, ModulesDir, "testauthor", "testmod", "mod.ca")
-	if _, err := os.Stat(modFile); os.IsNotExist(err) {
-		t.Error("expected mod.ca to be installed locally")
+	content, err := os.ReadFile(modFile)
+	if err != nil {
+		t.Fatalf("expected mod.ca to be installed locally: %v", err)
+	}
+
+	// Verify the lock file records the installed content's sha256 hash
+	// (issue #207: calcium.lock must carry a content hash, not just a
+	// pinned commit, so later loads can be verified against it).
+	lock, err := LoadLockFile(dir)
+	if err != nil {
+		t.Fatalf("LoadLockFile() failed: %v", err)
+	}
+	var entry *LockedModule
+	for i := range lock.Modules {
+		if lock.Modules[i].Author == "testauthor" && lock.Modules[i].Name == "testmod" {
+			entry = &lock.Modules[i]
+		}
+	}
+	if entry == nil {
+		t.Fatal("expected a lock entry for testauthor/testmod")
+	}
+	expectedHash := sha256.Sum256(content)
+	gotHash, ok := entry.Files["mod.ca"]
+	if !ok {
+		t.Fatal("expected lock entry to record a files[\"mod.ca\"] hash")
+	}
+	if gotHash != hex.EncodeToString(expectedHash[:]) {
+		t.Errorf("lock entry files[\"mod.ca\"] = %q, want %q", gotHash, hex.EncodeToString(expectedHash[:]))
 	}
 }
 

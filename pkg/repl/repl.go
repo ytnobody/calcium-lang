@@ -293,9 +293,12 @@ func (s *Session) saveHistory() {
 	if err := os.MkdirAll(filepath.Dir(histPath), 0755); err != nil {
 		return
 	}
-	if f, err := os.Create(histPath); err == nil {
+	// History may contain secrets typed during the session, so keep it
+	// readable only by the owner (not the 0644 os.Create would give it).
+	if f, err := os.OpenFile(histPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600); err == nil {
 		_, _ = s.liner.WriteHistory(f)
 		f.Close()
+		_ = os.Chmod(histPath, 0600)
 	}
 }
 

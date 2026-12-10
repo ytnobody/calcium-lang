@@ -739,6 +739,30 @@ func TestSaveHistoryWithFile(t *testing.T) {
 	}
 }
 
+// TestSaveHistoryFilePermissions tests that the history file is created
+// with 0600 permissions, not world/group readable, since it may contain
+// secrets typed during the REPL session.
+func TestSaveHistoryFilePermissions(t *testing.T) {
+	tmpDir := t.TempDir()
+	histFile := filepath.Join(tmpDir, "history")
+
+	cfg := Config{HistoryFile: histFile}
+	s := NewSession(cfg)
+	s.liner = liner.NewLiner()
+	defer s.liner.Close()
+
+	s.liner.AppendHistory("secret token")
+	s.saveHistory()
+
+	info, err := os.Stat(histFile)
+	if err != nil {
+		t.Fatalf("failed to stat history file: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0600 {
+		t.Errorf("expected history file mode 0600, got %o", mode)
+	}
+}
+
 // TestSaveHistoryCreatesDirectory tests that saveHistory creates parent directories.
 func TestSaveHistoryCreatesDirectory(t *testing.T) {
 	tmpDir := t.TempDir()

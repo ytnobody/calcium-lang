@@ -484,6 +484,9 @@ func TestBuiltinRange_Errors(t *testing.T) {
 		{"non-int second arg", []value.Value{value.Int(1), value.String("5")}},
 		{"non-int step", []value.Value{value.Int(0), value.Int(10), value.String("2")}},
 		{"zero step", []value.Value{value.Int(0), value.Int(10), value.Int(0)}},
+		// range(100000000) is the exact case from issue #211 that OOM-crashed the
+		// process; the element-count cap must reject it before allocating anything.
+		{"exceeds element cap", []value.Value{value.Int(100_000_000)}},
 	}
 
 	for _, tt := range tests {

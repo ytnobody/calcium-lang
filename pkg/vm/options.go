@@ -33,6 +33,13 @@ type RunOptions struct {
 	// It has no effect on the entry program's own primitive registration,
 	// which is always trusted.
 	DeniedPrimitives []string
+
+	// MaxSteps caps the number of VM instructions a single Run may execute.
+	// 0 means unlimited (preserves prior behavior for callers that don't set it).
+	// This is the primary defense against runaway loops/recursion and, since
+	// builtins like range() consume steps too, also bounds how much work an
+	// unbounded-looking call can do before the VM gives up cleanly.
+	MaxSteps int64
 }
 
 // isPrimitiveDenied reports whether a primitive (full name, e.g. "__env_list")

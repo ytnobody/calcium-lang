@@ -1726,6 +1726,54 @@ func TestTailCallDeepRecursion(t *testing.T) {
 	testExpectedValue(t, 0, result)
 }
 
+// A tail-recursive infinite loop never overflows the call stack (TCO reuses the
+// frame) and never OOMs on its own, so without a step budget it just runs forever.
+// RunOptions.MaxSteps must make it fail cleanly instead (issue #211).
+func TestMaxStepsBudgetStopsTailRecursiveInfiniteLoop(t *testing.T) {
+	program := parse(`
+		func loop(n) = loop(n + 1);
+		loop(0);
+	`)
+
+	comp := compiler.New()
+	if err := comp.Compile(program); err != nil {
+		t.Fatalf("compiler error: %s", err)
+	}
+
+	vm := New(comp.Constants())
+	vm.SetRunOptions(&RunOptions{MaxSteps: 1000})
+	err := vm.Run(comp.Bytecode().Instructions)
+	if err == nil {
+		t.Fatal("expected execution budget error, got nil")
+	}
+	if !strings.Contains(err.Error(), "execution budget exceeded") {
+		t.Errorf("expected execution budget error, got: %s", err)
+	}
+}
+
+// MaxSteps of 0 (the zero value) must behave exactly like not setting RunOptions
+// at all, preserving existing unlimited behavior for callers that don't opt in.
+func TestMaxStepsZeroMeansUnlimited(t *testing.T) {
+	program := parse(`
+		func loop(n) =
+			match n
+				0 => 0
+				_ => loop(n - 1);
+		loop(5000);
+	`)
+
+	comp := compiler.New()
+	if err := comp.Compile(program); err != nil {
+		t.Fatalf("compiler error: %s", err)
+	}
+
+	vm := New(comp.Constants())
+	vm.SetRunOptions(&RunOptions{MaxSteps: 0})
+	if err := vm.Run(comp.Bytecode().Instructions); err != nil {
+		t.Fatalf("vm error with MaxSteps=0: %s", err)
+	}
+}
+
 func TestNonTailRecursionReportsStackOverflow(t *testing.T) {
 	// Non-tail recursion cannot be optimized away, so it must exhaust the frame
 	// stack. Before the bounds check in pushFrame this indexed past the end of

@@ -1128,10 +1128,15 @@ func doHttpRequestWithBody(method, url string, headers map[string]string, body s
 	return buildHttpResponse(resp)
 }
 
+// maxHttpResponseBodyBytes caps how much of an HTTP response body a single
+// request reads into memory, so a huge or unbounded response can't exhaust
+// process memory (issue #211).
+const maxHttpResponseBodyBytes = 32 * 1024 * 1024
+
 // buildHttpResponse creates a Calcium hash from an HTTP response
 func buildHttpResponse(resp *http.Response) value.Value {
-	// Read body
-	bodyBytes, err := io.ReadAll(resp.Body)
+	// Read body, capped to avoid unbounded memory use for huge responses.
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxHttpResponseBodyBytes))
 	if err != nil {
 		return value.Failure(value.String(fmt.Sprintf("http read error: %v", err)))
 	}

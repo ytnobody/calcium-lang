@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/peterh/liner"
@@ -322,6 +323,8 @@ Run Options:
   --cached-only            Only use cached modules, no network access
   --deny=<names>           Comma-separated primitives (e.g. proc_start,env_list)
                            to exclude from network-fetched modules
+  --max-steps=<n>          Execution step budget before aborting (default: 1000000000)
+  --no-limit               Disable the execution step budget
 
 Optimization Levels:
   -O0    No optimization
@@ -348,12 +351,21 @@ type runArgs struct {
 	cachedOnly       bool
 	allowSecretWrite []string
 	deny             []string
+	maxSteps         int64
 }
+
+// defaultMaxSteps is the execution-step budget applied by default so a
+// runaway loop or tail-recursive infinite loop (issue #211) fails cleanly
+// instead of hanging the process indefinitely. It's generous enough not to
+// affect legitimate programs; pass --no-limit to disable it or --max-steps
+// to pick a different value.
+const defaultMaxSteps int64 = 1_000_000_000
 
 // parseRunArgs parses all run command arguments
 func parseRunArgs(args []string) runArgs {
 	result := runArgs{
 		optLevel: optimizer.O1,
+		maxSteps: defaultMaxSteps,
 	}
 
 	i := 0
@@ -396,6 +408,17 @@ func parseRunArgs(args []string) runArgs {
 		case arg == "--lock" && i+1 < len(args):
 			i++
 			result.lockFile = args[i]
+		case arg == "--no-limit":
+			result.maxSteps = 0
+		case strings.HasPrefix(arg, "--max-steps="):
+			if n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--max-steps="), 10, 64); err == nil {
+				result.maxSteps = n
+			}
+		case arg == "--max-steps" && i+1 < len(args):
+			i++
+			if n, err := strconv.ParseInt(args[i], 10, 64); err == nil {
+				result.maxSteps = n
+			}
 		case !strings.HasPrefix(arg, "-"):
 			// This is the file argument
 			result.file = arg
@@ -423,6 +446,7 @@ func runFileWithOptions(opts runArgs) {
 		runOpts.CachedOnly = opts.cachedOnly
 		runOpts.SecretWriteAllowed = opts.allowSecretWrite
 		runOpts.DeniedPrimitives = opts.deny
+		runOpts.MaxSteps = opts.maxSteps
 
 		if opts.importMap != "" {
 			runOpts.ImportMap, err = vm.LoadImportMap(opts.importMap)

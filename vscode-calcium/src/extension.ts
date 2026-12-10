@@ -6,13 +6,16 @@ import {
   ServerOptions,
   TransportKind,
 } from 'vscode-languageclient/node';
+import { resolveLspConfig } from './lsp-config';
 
 let client: LanguageClient;
 
 export function activate(context: ExtensionContext): void {
   const config = workspace.getConfiguration('calcium');
-  const lspPath: string = config.get('lsp.path', 'calcium-lsp');
-  const logFile: string = config.get('lsp.logFile', '');
+  const { lspPath, logFile } = resolveLspConfig(
+    workspace.isTrusted,
+    (section, defaultValue) => config.get(section, defaultValue),
+  );
 
   const args: string[] = [];
   if (logFile) {

@@ -15,6 +15,11 @@
     "onLanguage:calcium"
   ],
   "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
   "contributes": {
     "languages": [
       {
@@ -38,11 +43,13 @@
         "calcium.lsp.path": {
           "type": "string",
           "default": "calcium-lsp",
+          "scope": "machine",
           "description": "Path to the calcium-lsp binary"
         },
         "calcium.lsp.logFile": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "Path to the calcium-lsp log file (empty = no logging)"
         }
       }
@@ -51,7 +58,8 @@
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "watch": "tsc -watch -p ./",
+    "test": "tsc -p ./ && node ./out/lsp-config.test.js"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

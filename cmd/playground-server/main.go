@@ -10,6 +10,23 @@
 // Then open http://127.0.0.1:8080 in your browser.
 // To accept connections from other hosts (e.g. behind a reverse proxy in a
 // container), pass -addr explicitly, e.g. -addr :8080 or -addr 0.0.0.0:8080.
+//
+// # Deploying behind a TLS-terminating reverse proxy
+//
+// This process never terminates TLS itself in that deployment shape, so
+// Go's http.Request.TLS is always nil and the Strict-Transport-Security
+// (HSTS) header described below is not sent by this process's own
+// r.TLS check. Either:
+//
+//   - have the reverse proxy (nginx, Caddy, a cloud load balancer, etc.)
+//     add the Strict-Transport-Security header itself, or
+//   - pass -trust-proxy to this binary, and ensure the proxy sets
+//     X-Forwarded-Proto: https on requests it forwards (and strips/
+//     overwrites any such header set by the client) so this process can
+//     add HSTS itself. Only enable -trust-proxy when the proxy in front
+//     of this process is trusted to set X-Forwarded-Proto correctly -
+//     otherwise a client could spoof that header and trigger HSTS when
+//     it shouldn't apply.
 package main
 
 import (
@@ -50,6 +67,9 @@ func displayAddr(addr string) string {
 func main() {
 	addr := flag.String("addr", defaultAddr, "HTTP listen address")
 	dir := flag.String("dir", "playground", "Directory to serve (default: playground/)")
+	trustProxy := flag.Bool("trust-proxy", false, "Also send Strict-Transport-Security when X-Forwarded-Proto is https. "+
+		"Only enable this when the reverse proxy in front of this process is trusted to set that header correctly; "+
+		"otherwise a client could spoof it.")
 	flag.Parse()
 
 	if isWildcardAddr(*addr) {
@@ -71,7 +91,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/", addHeaders(http.FileServer(http.Dir(playgroundDir))))
+	mux.Handle("/", addHeaders(http.FileServer(http.Dir(playgroundDir)), *trustProxy))
 
 	fmt.Printf("Calcium Playground server listening on http://%s\n", displayAddr(*addr))
 	fmt.Printf("Serving files from: %s\n", playgroundDir)
@@ -113,8 +133,11 @@ const contentSecurityPolicy = "default-src 'self'; " +
 	"object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 
 // addHeaders wraps a handler to add the necessary HTTP headers for WASM and
-// baseline security hardening.
-func addHeaders(h http.Handler) http.Handler {
+// baseline security hardening. When trustProxy is true, HSTS is also sent
+// for requests with X-Forwarded-Proto: https, for deployments behind a
+// TLS-terminating reverse proxy that sets that header correctly (see the
+// package comment above for the spoofing caveat).
+func addHeaders(h http.Handler, trustProxy bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Required for SharedArrayBuffer in modern browsers.
 		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
@@ -123,7 +146,7 @@ func addHeaders(h http.Handler) http.Handler {
 		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if r.TLS != nil {
+		if r.TLS != nil || (trustProxy && r.Header.Get("X-Forwarded-Proto") == "https") {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		}
 

@@ -53,7 +53,7 @@ func TestAddHeaders(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
-	addHeaders(inner).ServeHTTP(rec, req)
+	addHeaders(inner, false).ServeHTTP(rec, req)
 
 	want := map[string]string{
 		"Cross-Origin-Opener-Policy":   "same-origin",
@@ -83,10 +83,44 @@ func TestAddHeadersSetsHSTSOverTLS(t *testing.T) {
 	req.TLS = &tls.ConnectionState{}
 	rec := httptest.NewRecorder()
 
-	addHeaders(inner).ServeHTTP(rec, req)
+	addHeaders(inner, false).ServeHTTP(rec, req)
 
 	if got := rec.Header().Get("Strict-Transport-Security"); got != "max-age=31536000" {
 		t.Errorf("Strict-Transport-Security = %q, want %q", got, "max-age=31536000")
+	}
+
+	// A direct-TLS request must get HSTS regardless of -trust-proxy.
+	rec2 := httptest.NewRecorder()
+	addHeaders(inner, true).ServeHTTP(rec2, req)
+	if got := rec2.Header().Get("Strict-Transport-Security"); got != "max-age=31536000" {
+		t.Errorf("Strict-Transport-Security (trustProxy=true) = %q, want %q", got, "max-age=31536000")
+	}
+}
+
+func TestAddHeadersTrustProxyHonorsForwardedProto(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	newReq := func() *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		return req
+	}
+
+	// With -trust-proxy, X-Forwarded-Proto: https must trigger HSTS even
+	// though r.TLS is nil (TLS terminated upstream by the proxy).
+	rec := httptest.NewRecorder()
+	addHeaders(inner, true).ServeHTTP(rec, newReq())
+	if got := rec.Header().Get("Strict-Transport-Security"); got != "max-age=31536000" {
+		t.Errorf("Strict-Transport-Security (trustProxy=true) = %q, want %q", got, "max-age=31536000")
+	}
+
+	// Without -trust-proxy, the same header must be ignored.
+	rec2 := httptest.NewRecorder()
+	addHeaders(inner, false).ServeHTTP(rec2, newReq())
+	if got := rec2.Header().Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("Strict-Transport-Security (trustProxy=false) = %q, want empty", got)
 	}
 }
 
@@ -123,7 +157,7 @@ func TestAddHeadersWasmContentType(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/calcium.wasm", nil)
 	rec := httptest.NewRecorder()
 
-	addHeaders(inner).ServeHTTP(rec, req)
+	addHeaders(inner, false).ServeHTTP(rec, req)
 
 	if got := rec.Header().Get("Content-Type"); got != "application/wasm" {
 		t.Errorf("Content-Type = %q, want %q", got, "application/wasm")
